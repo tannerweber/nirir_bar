@@ -1,0 +1,34 @@
+[package]
+name = "nirir_bar"
+version = "0.1.0"
+authors = ["Tanner Weber <tannerweber@proton.me>"]
+edition = "2024"
+description = "A status bar for viewing and manipulating workspaces and their apps for Niri."
+readme = "README.md"
+repository = "https://github.com/tannerweber/nirir_bar"
+license = "GPL-3.0-or-later"
+keywords = ["niri", "rice", "wayland"]
+
+[dependencies]
+async-channel = "2.5.0"
+gtk = { package = "gtk4", version = "0.11.5", features = ["v4_22"] }
+gtk4-layer-shell = "0.9.0"
+niri-ipc = "26.4.0"
+
+[lints.clippy]
+nursery = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+
+arithmetic_side_effects = "deny"
+as_conversions = "deny"
+exit = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+panic = "deny"
+panic_in_result_fn = "deny"
+string_slice = "deny"
+todo = "deny"
+unchecked_time_subtraction = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+unwrap_used = "deny"

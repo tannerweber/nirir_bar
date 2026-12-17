@@ -1,0 +1,256 @@
+use glib::clone;
+use gtk::gdk::prelude::*;
+use gtk::gdk::{Display, Monitor};
+use gtk::gio;
+use gtk::glib;
+use gtk::prelude::*;
+use gtk::{
+    Application, ApplicationWindow, Box, CssProvider, Label, ListBox,
+    Orientation, SelectionMode,
+};
+use gtk4_layer_shell::Edge;
+use gtk4_layer_shell::Layer;
+use gtk4_layer_shell::LayerShell;
+use niri_ipc::{Event, Request, Response, Window, Workspace, socket};
+
+const APP_ID: &str = "com.github.tannerweber.nirir_bar";
+const TITLE: &str = "Nirir Bar";
+
+fn main() -> glib::ExitCode {
+    let app = Application::builder().application_id(APP_ID).build();
+    app.connect_startup(|_| load_css());
+    app.connect_activate(build_ui);
+    app.run()
+}
+
+#[derive(Debug, Clone, Default)]
+struct AppState {
+    niri_state: NiriState,
+}
+
+#[derive(Debug, Clone, Default)]
+struct NiriState {
+    workspaces: Vec<Workspace>,
+    windows: Vec<Window>,
+}
+
+impl NiriState {
+    fn apply_event(&mut self, event: Event) {
+        use Event as E;
+        match event {
+            E::WorkspacesChanged { workspaces } => {
+                self.workspaces = workspaces;
+            }
+            E::WorkspaceActivated { id, focused } => {
+                for w in &mut self.workspaces {
+                    if w.is_active {
+                        w.is_active = false;
+                        if focused {
+                            w.is_focused = false;
+                        }
+                    }
+                }
+                for w in &mut self.workspaces {
+                    if w.id == id {
+                        w.is_active = true;
+                        w.is_focused = focused;
+                    }
+                }
+            }
+            E::WorkspaceActiveWindowChanged {
+                workspace_id,
+                active_window_id,
+            } => {
+                for w in &mut self.workspaces {
+                    if w.id == workspace_id {
+                        w.active_window_id = active_window_id;
+                    }
+                }
+            }
+            E::WindowsChanged { windows } => {
+                self.windows = windows;
+            }
+            E::WindowOpenedOrChanged { window } => {
+                let mut opened = true;
+                for w in &mut self.windows {
+                    if w.id == window.id {
+                        *w = window.clone();
+                        opened = false;
+                        break;
+                    }
+                }
+                if opened {
+                    self.windows.push(window);
+                }
+            }
+            E::WindowClosed { id } => {
+                let mut index = 0;
+                for (i, w) in self.windows.iter().enumerate() {
+                    if w.id == id {
+                        index = i;
+                    }
+                }
+                self.windows.swap_remove(index);
+            }
+            E::WindowFocusChanged {
+                id: Some(window_id),
+            } => {
+                for w in &mut self.windows {
+                    w.is_focused = false;
+                    if w.id == window_id {
+                        w.is_focused = true;
+                    }
+                }
+            }
+            E::WindowLayoutsChanged { changes: _ } => {}
+            _ => (),
+        }
+    }
+
+    fn make_listboxes(&self, app_windows: &[ApplicationWindow]) {
+        for w in app_windows {
+            let content_box: Box = w.child().unwrap().downcast().unwrap();
+            let list: ListBox =
+                content_box.first_child().unwrap().downcast().unwrap();
+            list.remove_all();
+        }
+
+        for workspace in &self.workspaces {
+            let row_content = Box::new(Orientation::Horizontal, 0);
+            if workspace.is_focused {
+                row_content.add_css_class("focused-workspace");
+            }
+            for window in &self.windows {
+                if window.workspace_id.unwrap() == workspace.id {
+                    let app_id = window.app_id.as_ref().unwrap();
+                    row_content.append(&Label::new(Some(app_id)));
+                }
+            }
+            for w in app_windows {
+                let content_box: Box = w.child().unwrap().downcast().unwrap();
+                let list: ListBox =
+                    content_box.first_child().unwrap().downcast().unwrap();
+                let connector =
+                    w.monitor().unwrap().connector().unwrap().to_string();
+                let output = workspace.output.as_ref().unwrap();
+                if connector == *output {
+                    list.append(&row_content);
+                }
+            }
+        }
+    }
+}
+
+fn build_ui(app: &Application) {
+    // let mut app_state = RefCell::<AppState>::default();
+    let mut app_state = AppState::default();
+    let mut niri_socket = socket::Socket::connect().unwrap();
+
+    // Create channel that can hold at most 1 message at a time
+    let (sender, receiver) = async_channel::bounded::<Message>(1);
+
+    // The long running operation runs in a separate thread
+    gio::spawn_blocking(move || {
+        let mut niri_state = NiriState::default();
+        let reply = niri_socket.send(Request::Workspaces).unwrap().unwrap();
+
+        if let Response::Workspaces(workspaces) = reply {
+            niri_state.workspaces = workspaces;
+        }
+
+        let reply = niri_socket.send(Request::Windows).unwrap().unwrap();
+
+        if let Response::Windows(windows) = reply {
+            niri_state.windows = windows;
+        }
+
+        sender
+            .send_blocking(Message::NiriState(niri_state))
+            .unwrap();
+
+        let reply = niri_socket.send(Request::EventStream).unwrap();
+        if matches!(reply, Ok(Response::Handled)) {
+            let mut read_event = niri_socket.read_events();
+            while let Ok(event) = read_event() {
+                sender.send_blocking(Message::Event(event)).unwrap();
+            }
+        }
+    });
+
+    let monitors: Vec<Monitor> = get_monitors();
+    let mut app_windows: Vec<ApplicationWindow> = Vec::new();
+
+    for m in monitors {
+        let window_content = Box::new(Orientation::Vertical, 0);
+        let list = ListBox::builder()
+            .selection_mode(SelectionMode::None)
+            .build();
+
+        window_content.append(&list);
+
+        let app_window = ApplicationWindow::new(app);
+        app_window.init_layer_shell();
+        app_window.set_layer(Layer::Top);
+        app_window.auto_exclusive_zone_enable();
+        app_window.set_monitor(Some(&m));
+        app_window.set_anchor(Edge::Left, true);
+        app_window.set_title(Some(TITLE));
+        app_window.set_child(Some(&window_content));
+        app_windows.push(app_window);
+    }
+
+    // The main loop executes the asynchronous block
+    glib::spawn_future_local(clone!(
+        #[strong]
+        app_windows,
+        async move {
+            while let Ok(msg) = receiver.recv().await {
+                eprintln!("MESSAGE RECEIVED: {msg:?}");
+                match msg {
+                    Message::Event(event) => {
+                        app_state.niri_state.apply_event(event);
+                    }
+                    Message::NiriState(niri_state) => {
+                        app_state.niri_state = niri_state;
+                    }
+                }
+                app_state.niri_state.make_listboxes(&app_windows);
+            }
+        }
+    ));
+
+    for w in &app_windows {
+        w.present();
+    }
+}
+
+fn load_css() {
+    // Load the CSS file and add it to the provider
+    let provider = CssProvider::new();
+    provider.load_from_string(include_str!("style.css"));
+
+    // Add the provider to the default screen
+    gtk::style_context_add_provider_for_display(
+        &Display::default().unwrap(),
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+}
+
+fn get_monitors() -> Vec<Monitor> {
+    let mut monitors: Vec<Monitor> = Vec::new();
+    let display_monitors = Display::default().unwrap().monitors();
+
+    for result in &display_monitors {
+        let monitor: Monitor = result.unwrap().downcast().unwrap();
+        monitors.push(monitor);
+    }
+
+    monitors
+}
+
+#[derive(Debug, Clone)]
+enum Message {
+    Event(Event),
+    NiriState(NiriState),
+}
