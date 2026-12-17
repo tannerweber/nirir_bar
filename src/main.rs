@@ -1,16 +1,12 @@
 use glib::clone;
 use gtk::gdk::prelude::*;
 use gtk::gdk::{Display, Monitor};
-use gtk::gio;
-use gtk::glib;
 use gtk::prelude::*;
 use gtk::{
-    Application, ApplicationWindow, Box, CssProvider, Label, ListBox,
-    Orientation, SelectionMode,
+    Application, ApplicationWindow, Box, CssProvider, Image, ListBox,
+    Orientation, SelectionMode, gio, glib,
 };
-use gtk4_layer_shell::Edge;
-use gtk4_layer_shell::Layer;
-use gtk4_layer_shell::LayerShell;
+use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use niri_ipc::{Event, Request, Response, Window, Workspace, socket};
 
 const APP_ID: &str = "com.github.tannerweber.nirir_bar";
@@ -107,7 +103,7 @@ impl NiriState {
         }
     }
 
-    fn make_listboxes(&self, app_windows: &[ApplicationWindow]) {
+    fn make_listboxes(&mut self, app_windows: &[ApplicationWindow]) {
         for w in app_windows {
             let content_box: Box = w.child().unwrap().downcast().unwrap();
             let list: ListBox =
@@ -115,15 +111,28 @@ impl NiriState {
             list.remove_all();
         }
 
+        self.workspaces.sort_by_key(|w| w.idx);
+
         for workspace in &self.workspaces {
-            let row_content = Box::new(Orientation::Horizontal, 0);
+            let row_content = Box::builder()
+                .orientation(Orientation::Horizontal)
+                .spacing(5)
+                .css_classes(["workspace-row"])
+                .build();
             if workspace.is_focused {
                 row_content.add_css_class("focused-workspace");
             }
             for window in &self.windows {
-                if window.workspace_id.unwrap() == workspace.id {
+                if let Some(id) = window.workspace_id
+                    && id == workspace.id
+                {
                     let app_id = window.app_id.as_ref().unwrap();
-                    row_content.append(&Label::new(Some(app_id)));
+                    row_content.append(
+                        &Image::builder()
+                            .icon_name(app_id)
+                            .icon_size(gtk::IconSize::Large)
+                            .build(),
+                    );
                 }
             }
             for w in app_windows {
@@ -181,9 +190,13 @@ fn build_ui(app: &Application) {
     let mut app_windows: Vec<ApplicationWindow> = Vec::new();
 
     for m in monitors {
-        let window_content = Box::new(Orientation::Vertical, 0);
+        let window_content = Box::builder()
+            .orientation(Orientation::Vertical)
+            .css_classes(["main-window"])
+            .build();
         let list = ListBox::builder()
             .selection_mode(SelectionMode::None)
+            .css_classes(["workspace-list"])
             .build();
 
         window_content.append(&list);
@@ -194,8 +207,11 @@ fn build_ui(app: &Application) {
         app_window.auto_exclusive_zone_enable();
         app_window.set_monitor(Some(&m));
         app_window.set_anchor(Edge::Left, true);
+        app_window.set_default_size(50, 0);
         app_window.set_title(Some(TITLE));
         app_window.set_child(Some(&window_content));
+        app_window.set_focusable(true);
+        app_window.add_css_class("main-window");
         app_windows.push(app_window);
     }
 

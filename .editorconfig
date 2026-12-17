@@ -1,5 +1,10 @@
 root = true
 
+[*.css]
+indent_style = space
+indent_size = 2
+end_of_line = lf
+
 [*.md]
 indent_style = space
 indent_size = 2

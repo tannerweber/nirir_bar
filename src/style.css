@@ -1,3 +1,24 @@
+:root {
+  --primary-bg-color: #181825;
+  --dark-bg-color: #11111b;
+}
+
 box.focused-workspace {
-  color: magenta;
+  background-color: var(--dark-bg-color);
+  border-radius: 6px;
+  padding: 2px;
+}
+
+.workspace-row {
+  background-color: transparent
+}
+
+.main-window {
+  background-color: transparent;
+}
+
+.workspace-list {
+  background-color: var(--primary-bg-color);
+  border-radius: 6px;
+  padding: 2px;
 }
