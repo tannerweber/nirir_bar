@@ -191,20 +191,20 @@ impl NiriState {
             E::WindowLayoutsChanged { changes: _ } => {}
             _ => (),
         }
+
+        self.workspaces.sort_by_key(|w| w.idx);
+        self.windows.sort_by_key(|w| {
+            w.layout.pos_in_scrolling_layout.unwrap_or((1, 1)).0
+        });
     }
 
-    fn make_listboxes(&mut self, app_windows: &[ApplicationWindow]) {
+    fn make_listboxes(&self, app_windows: &[ApplicationWindow]) {
         for w in app_windows {
             let content_box: Box = w.child().unwrap().downcast().unwrap();
             let list: ListBox =
                 content_box.first_child().unwrap().downcast().unwrap();
             list.remove_all();
         }
-
-        self.workspaces.sort_by_key(|w| w.idx);
-        self.windows.sort_by_key(|w| {
-            w.layout.pos_in_scrolling_layout.unwrap_or((1, 1)).0
-        });
 
         for workspace in &self.workspaces {
             let row_content = Box::builder()
