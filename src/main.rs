@@ -1,4 +1,5 @@
 use async_channel::bounded;
+use clap::Parser;
 use glib::clone;
 use gtk::gdk::{ContentProvider, Display, Monitor};
 use gtk::gdk::{DragAction, prelude::*};
@@ -12,15 +13,21 @@ use niri_ipc::{
     Action, Event, Request, Response, Window, Workspace, WorkspaceReferenceArg,
     socket,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const APP_ID: &str = "com.github.tannerweber.nirir_bar";
 const TITLE: &str = "Nirir Bar";
 
+static VERBOSE: AtomicBool = AtomicBool::new(false);
+
 fn main() -> glib::ExitCode {
+    let args = Args::parse();
+    VERBOSE.store(args.verbose, Ordering::Relaxed);
+
     let app = Application::builder().application_id(APP_ID).build();
     app.connect_startup(|_| load_css());
     app.connect_activate(build_ui_wrapper);
-    app.run()
+    app.run_with_args(&Vec::<String>::new())
 }
 
 #[derive(Debug, Clone, Default)]
@@ -105,7 +112,9 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
         app_windows,
         async move {
             while let Ok(msg) = receiver.recv().await {
-                eprintln!("MESSAGE RECEIVED: {msg:?}");
+                if VERBOSE.load(Ordering::Relaxed) {
+                    eprintln!("MESSAGE RECEIVED: {msg:?}");
+                }
 
                 // Update app_state
                 match msg {
@@ -393,4 +402,12 @@ fn get_monitors() -> Vec<Monitor> {
 enum Message {
     Event(Event),
     NiriState(NiriState),
+}
+
+#[derive(Parser, Debug)]
+#[command(version, about, long_about = None)]
+pub struct Args {
+    /// Print verbose output
+    #[arg(short, long)]
+    pub verbose: bool,
 }
