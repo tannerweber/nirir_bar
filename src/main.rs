@@ -24,6 +24,96 @@ struct AppState {
     niri_state: NiriState,
 }
 
+fn build_ui(app: &Application) {
+    // let mut app_state = RefCell::<AppState>::default();
+    let mut app_state = AppState::default();
+    let mut niri_socket = socket::Socket::connect().unwrap();
+
+    // Create channel that can hold at most 1 message at a time
+    let (sender, receiver) = async_channel::bounded::<Message>(1);
+
+    // The long running operation runs in a separate thread
+    gio::spawn_blocking(move || {
+        let mut niri_state = NiriState::default();
+        let reply = niri_socket.send(Request::Workspaces).unwrap().unwrap();
+
+        if let Response::Workspaces(workspaces) = reply {
+            niri_state.workspaces = workspaces;
+        }
+
+        let reply = niri_socket.send(Request::Windows).unwrap().unwrap();
+
+        if let Response::Windows(windows) = reply {
+            niri_state.windows = windows;
+        }
+
+        sender
+            .send_blocking(Message::NiriState(niri_state))
+            .unwrap();
+
+        let reply = niri_socket.send(Request::EventStream).unwrap();
+        if matches!(reply, Ok(Response::Handled)) {
+            let mut read_event = niri_socket.read_events();
+            while let Ok(event) = read_event() {
+                sender.send_blocking(Message::Event(event)).unwrap();
+            }
+        }
+    });
+
+    let monitors: Vec<Monitor> = get_monitors();
+    let mut app_windows: Vec<ApplicationWindow> = Vec::new();
+
+    for m in monitors {
+        let window_content = Box::builder()
+            .orientation(Orientation::Vertical)
+            .css_classes(["main-window"])
+            .build();
+        let list = ListBox::builder()
+            .selection_mode(SelectionMode::None)
+            .css_classes(["workspace-list"])
+            .build();
+
+        window_content.append(&list);
+
+        let app_window = ApplicationWindow::new(app);
+        app_window.init_layer_shell();
+        app_window.set_layer(Layer::Top);
+        app_window.auto_exclusive_zone_enable();
+        app_window.set_monitor(Some(&m));
+        app_window.set_anchor(Edge::Left, true);
+        app_window.set_default_size(50, 0);
+        app_window.set_title(Some(TITLE));
+        app_window.set_child(Some(&window_content));
+        app_window.set_focusable(true);
+        app_window.add_css_class("main-window");
+        app_windows.push(app_window);
+    }
+
+    // The main loop executes the asynchronous block
+    glib::spawn_future_local(clone!(
+        #[strong]
+        app_windows,
+        async move {
+            while let Ok(msg) = receiver.recv().await {
+                eprintln!("MESSAGE RECEIVED: {msg:?}");
+                match msg {
+                    Message::Event(event) => {
+                        app_state.niri_state.apply_event(event);
+                    }
+                    Message::NiriState(niri_state) => {
+                        app_state.niri_state = niri_state;
+                    }
+                }
+                app_state.niri_state.make_listboxes(&app_windows);
+            }
+        }
+    ));
+
+    for w in &app_windows {
+        w.present();
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 struct NiriState {
     workspaces: Vec<Workspace>,
@@ -184,96 +274,6 @@ impl NiriState {
         tooltip.push('\n');
         tooltip.push_str(app_title.unwrap_or(""));
         tooltip
-    }
-}
-
-fn build_ui(app: &Application) {
-    // let mut app_state = RefCell::<AppState>::default();
-    let mut app_state = AppState::default();
-    let mut niri_socket = socket::Socket::connect().unwrap();
-
-    // Create channel that can hold at most 1 message at a time
-    let (sender, receiver) = async_channel::bounded::<Message>(1);
-
-    // The long running operation runs in a separate thread
-    gio::spawn_blocking(move || {
-        let mut niri_state = NiriState::default();
-        let reply = niri_socket.send(Request::Workspaces).unwrap().unwrap();
-
-        if let Response::Workspaces(workspaces) = reply {
-            niri_state.workspaces = workspaces;
-        }
-
-        let reply = niri_socket.send(Request::Windows).unwrap().unwrap();
-
-        if let Response::Windows(windows) = reply {
-            niri_state.windows = windows;
-        }
-
-        sender
-            .send_blocking(Message::NiriState(niri_state))
-            .unwrap();
-
-        let reply = niri_socket.send(Request::EventStream).unwrap();
-        if matches!(reply, Ok(Response::Handled)) {
-            let mut read_event = niri_socket.read_events();
-            while let Ok(event) = read_event() {
-                sender.send_blocking(Message::Event(event)).unwrap();
-            }
-        }
-    });
-
-    let monitors: Vec<Monitor> = get_monitors();
-    let mut app_windows: Vec<ApplicationWindow> = Vec::new();
-
-    for m in monitors {
-        let window_content = Box::builder()
-            .orientation(Orientation::Vertical)
-            .css_classes(["main-window"])
-            .build();
-        let list = ListBox::builder()
-            .selection_mode(SelectionMode::None)
-            .css_classes(["workspace-list"])
-            .build();
-
-        window_content.append(&list);
-
-        let app_window = ApplicationWindow::new(app);
-        app_window.init_layer_shell();
-        app_window.set_layer(Layer::Top);
-        app_window.auto_exclusive_zone_enable();
-        app_window.set_monitor(Some(&m));
-        app_window.set_anchor(Edge::Left, true);
-        app_window.set_default_size(50, 0);
-        app_window.set_title(Some(TITLE));
-        app_window.set_child(Some(&window_content));
-        app_window.set_focusable(true);
-        app_window.add_css_class("main-window");
-        app_windows.push(app_window);
-    }
-
-    // The main loop executes the asynchronous block
-    glib::spawn_future_local(clone!(
-        #[strong]
-        app_windows,
-        async move {
-            while let Ok(msg) = receiver.recv().await {
-                eprintln!("MESSAGE RECEIVED: {msg:?}");
-                match msg {
-                    Message::Event(event) => {
-                        app_state.niri_state.apply_event(event);
-                    }
-                    Message::NiriState(niri_state) => {
-                        app_state.niri_state = niri_state;
-                    }
-                }
-                app_state.niri_state.make_listboxes(&app_windows);
-            }
-        }
-    ));
-
-    for w in &app_windows {
-        w.present();
     }
 }
 
