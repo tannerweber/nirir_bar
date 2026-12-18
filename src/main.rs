@@ -1,13 +1,16 @@
 use glib::clone;
-use gtk::gdk::prelude::*;
-use gtk::gdk::{Display, Monitor};
+use gtk::gdk::{ContentProvider, Display, Monitor};
+use gtk::gdk::{DragAction, prelude::*};
 use gtk::{
-    Application, ApplicationWindow, Box, CssProvider, Image, ListBox,
-    Orientation, SelectionMode, gio, glib,
+    Application, ApplicationWindow, Box, CssProvider, DragSource, DropTarget,
+    Image, ListBox, Orientation, SelectionMode, gio, glib,
 };
 use gtk::{Button, prelude::*};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
-use niri_ipc::{Action, Event, Request, Response, Window, Workspace, socket};
+use niri_ipc::{
+    Action, Event, Request, Response, Window, Workspace, WorkspaceReferenceArg,
+    socket,
+};
 
 const APP_ID: &str = "com.github.tannerweber.nirir_bar";
 const TITLE: &str = "Nirir Bar";
@@ -117,6 +120,7 @@ fn build_ui(app: &Application) {
                 }
 
                 for workspace in &app_state.niri_state.workspaces {
+                    let workspace_id = workspace.id;
                     let row_content = Box::builder()
                         .orientation(Orientation::Horizontal)
                         .spacing(5)
@@ -127,7 +131,7 @@ fn build_ui(app: &Application) {
                     }
                     for window in &app_state.niri_state.windows {
                         if let Some(id) = window.workspace_id
-                            && id == workspace.id
+                            && id == workspace_id
                         {
                             let app_id = window.app_id.as_ref().unwrap();
                             let tooltip = make_tooltip(
@@ -168,6 +172,42 @@ fn build_ui(app: &Application) {
                                         .unwrap();
                                 }
                             ));
+
+                            let drag_source = DragSource::builder()
+                                .actions(DragAction::MOVE)
+                                .button(0)
+                                .content(&ContentProvider::for_value(
+                                    &window_id.to_value(),
+                                ))
+                                .build();
+                            button.add_controller(drag_source);
+
+                            let drop_target = DropTarget::new(
+                                u64::static_type(),
+                                DragAction::MOVE,
+                            );
+                            drop_target.connect_drop(move |_, value, _, _| {
+                                match value.get::<u64>() {
+                                    Ok(wid) => {
+                                        println!("RECEIVED WINDOW ID: {wid}");
+                                        let mut niri_socket =
+                                            socket::Socket::connect().unwrap();
+                                        niri_socket
+                                            .send(Request::Action(
+                                                Action::MoveWindowToWorkspace {
+                                                    window_id: Some(wid),
+                                                    reference: WorkspaceReferenceArg::Id(workspace_id),
+                                                    focus: false,
+                                                },
+                                            ))
+                                            .unwrap()
+                                            .unwrap();
+                                        true
+                                    }
+                                    Err(_) => false,
+                                }
+                            });
+                            button.add_controller(drop_target);
 
                             row_content.append(&button);
                         }
