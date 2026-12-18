@@ -17,6 +17,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const APP_ID: &str = "com.github.tannerweber.nirir_bar";
 const TITLE: &str = "Nirir Bar";
+const DEFAULT_WIDTH: i32 = 90;
+const WORKSPACE_ROW_HEIGHT: i32 = 25;
 
 static VERBOSE: AtomicBool = AtomicBool::new(false);
 
@@ -98,7 +100,7 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
         app_window.auto_exclusive_zone_enable();
         app_window.set_monitor(Some(&m));
         app_window.set_anchor(Edge::Left, true);
-        app_window.set_default_size(50, 0);
+        app_window.set_default_size(DEFAULT_WIDTH, 0);
         app_window.set_title(Some(TITLE));
         app_window.set_child(Some(&window_content));
         app_window.set_focusable(true);
@@ -130,10 +132,9 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
 
                 for workspace in &app_state.niri_state.workspaces {
                     let workspace_id = workspace.id;
-                    let row_content = make_workspace_content_box();
-                    if workspace.is_focused {
-                        row_content.add_css_class("focused-workspace");
-                    }
+                    let row_content =
+                        make_workspace_content_box(workspace.is_focused);
+
                     // Make the button and icon for the window
                     for window in &app_state.niri_state.windows {
                         if let Some(id) = window.workspace_id
@@ -341,11 +342,17 @@ fn clear_app_windows_list(app_windows: &[ApplicationWindow]) {
     }
 }
 
-fn make_workspace_content_box() -> Box {
+fn make_workspace_content_box(focused: bool) -> Box {
+    let css_class = if focused {
+        "workspace-row-focused"
+    } else {
+        "workspace-row"
+    };
     Box::builder()
         .orientation(Orientation::Horizontal)
         .spacing(0)
-        .css_classes(["workspace-row"])
+        .css_classes([css_class])
+        .height_request(WORKSPACE_ROW_HEIGHT)
         .build()
 }
 

@@ -4,12 +4,16 @@
   --selected-app-bg-color: #333335;
 }
 
-box.focused-workspace {
+.workspace-row-focused {
   background-color: transparent;
 }
 
 .workspace-row {
-  background-color: transparent
+  background-color: transparent;
+}
+
+.workspace-row-button {
+  background-color: transparent;
 }
 
 .main-window {
