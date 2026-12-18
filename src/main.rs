@@ -7,7 +7,7 @@ use gtk::{
 };
 use gtk::{Button, prelude::*};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
-use niri_ipc::{Event, Request, Response, Window, Workspace, socket};
+use niri_ipc::{Action, Event, Request, Response, Window, Workspace, socket};
 
 const APP_ID: &str = "com.github.tannerweber.nirir_bar";
 const TITLE: &str = "Nirir Bar";
@@ -96,6 +96,8 @@ fn build_ui(app: &Application) {
         async move {
             while let Ok(msg) = receiver.recv().await {
                 eprintln!("MESSAGE RECEIVED: {msg:?}");
+
+                // Update app_state
                 match msg {
                     Message::Event(event) => {
                         app_state.niri_state.apply_event(event);
@@ -104,7 +106,92 @@ fn build_ui(app: &Application) {
                         app_state.niri_state = niri_state;
                     }
                 }
-                app_state.niri_state.make_listboxes(&app_windows);
+
+                // Clear list of workspaces
+                for w in &app_windows {
+                    let content_box: Box =
+                        w.child().unwrap().downcast().unwrap();
+                    let list: ListBox =
+                        content_box.first_child().unwrap().downcast().unwrap();
+                    list.remove_all();
+                }
+
+                for workspace in &app_state.niri_state.workspaces {
+                    let row_content = Box::builder()
+                        .orientation(Orientation::Horizontal)
+                        .spacing(5)
+                        .css_classes(["workspace-row"])
+                        .build();
+                    if workspace.is_focused {
+                        row_content.add_css_class("focused-workspace");
+                    }
+                    for window in &app_state.niri_state.windows {
+                        if let Some(id) = window.workspace_id
+                            && id == workspace.id
+                        {
+                            let app_id = window.app_id.as_ref().unwrap();
+                            let tooltip = make_tooltip(
+                                workspace.idx,
+                                workspace.name.as_deref(),
+                                app_id,
+                                window.title.as_deref(),
+                            );
+                            let css_class = if window.is_focused {
+                                "app-button-focused"
+                            } else {
+                                "app-button-unfocused"
+                            };
+                            let button = Button::builder()
+                                .css_classes([css_class])
+                                .child(
+                                    &Image::builder()
+                                        .icon_name(app_id)
+                                        .icon_size(gtk::IconSize::Large)
+                                        .tooltip_text(tooltip)
+                                        .build(),
+                                )
+                                .build();
+                            let window_id = window.id;
+                            button.connect_clicked(clone!(
+                                #[strong]
+                                window_id,
+                                move |_| {
+                                    let mut niri_socket =
+                                        socket::Socket::connect().unwrap();
+                                    niri_socket
+                                        .send(Request::Action(
+                                            Action::FocusWindow {
+                                                id: window_id,
+                                            },
+                                        ))
+                                        .unwrap()
+                                        .unwrap();
+                                }
+                            ));
+
+                            row_content.append(&button);
+                        }
+                    }
+                    for w in &app_windows {
+                        let content_box: Box =
+                            w.child().unwrap().downcast().unwrap();
+                        let list: ListBox = content_box
+                            .first_child()
+                            .unwrap()
+                            .downcast()
+                            .unwrap();
+                        let connector = w
+                            .monitor()
+                            .unwrap()
+                            .connector()
+                            .unwrap()
+                            .to_string();
+                        let output = workspace.output.as_ref().unwrap();
+                        if connector == *output {
+                            list.append(&row_content);
+                        }
+                    }
+                }
             }
         }
     ));
@@ -197,84 +284,23 @@ impl NiriState {
             w.layout.pos_in_scrolling_layout.unwrap_or((1, 1)).0
         });
     }
+}
 
-    fn make_listboxes(&self, app_windows: &[ApplicationWindow]) {
-        for w in app_windows {
-            let content_box: Box = w.child().unwrap().downcast().unwrap();
-            let list: ListBox =
-                content_box.first_child().unwrap().downcast().unwrap();
-            list.remove_all();
-        }
-
-        for workspace in &self.workspaces {
-            let row_content = Box::builder()
-                .orientation(Orientation::Horizontal)
-                .spacing(5)
-                .css_classes(["workspace-row"])
-                .build();
-            if workspace.is_focused {
-                row_content.add_css_class("focused-workspace");
-            }
-            for window in &self.windows {
-                if let Some(id) = window.workspace_id
-                    && id == workspace.id
-                {
-                    let app_id = window.app_id.as_ref().unwrap();
-                    let tooltip = Self::make_tooltip(
-                        workspace.idx,
-                        workspace.name.as_deref(),
-                        app_id,
-                        window.title.as_deref(),
-                    );
-                    let css_class = if window.is_focused {
-                        "app-button-focused"
-                    } else {
-                        "app-button-unfocused"
-                    };
-                    let button = Button::builder()
-                        .css_classes([css_class])
-                        .child(
-                            &Image::builder()
-                                .icon_name(app_id)
-                                .icon_size(gtk::IconSize::Large)
-                                .tooltip_text(tooltip)
-                                .build(),
-                        )
-                        .build();
-
-                    row_content.append(&button);
-                }
-            }
-            for w in app_windows {
-                let content_box: Box = w.child().unwrap().downcast().unwrap();
-                let list: ListBox =
-                    content_box.first_child().unwrap().downcast().unwrap();
-                let connector =
-                    w.monitor().unwrap().connector().unwrap().to_string();
-                let output = workspace.output.as_ref().unwrap();
-                if connector == *output {
-                    list.append(&row_content);
-                }
-            }
-        }
-    }
-
-    fn make_tooltip(
-        workspace_idx: u8,
-        workspace_name: Option<&str>,
-        app_id: &str,
-        app_title: Option<&str>,
-    ) -> String {
-        let mut tooltip = "".to_string();
-        tooltip.push_str(&workspace_idx.to_string());
-        tooltip.push_str(" : ");
-        tooltip.push_str(workspace_name.unwrap_or(""));
-        tooltip.push('\n');
-        tooltip.push_str(app_id);
-        tooltip.push('\n');
-        tooltip.push_str(app_title.unwrap_or(""));
-        tooltip
-    }
+fn make_tooltip(
+    workspace_idx: u8,
+    workspace_name: Option<&str>,
+    app_id: &str,
+    app_title: Option<&str>,
+) -> String {
+    let mut tooltip = "".to_string();
+    tooltip.push_str(&workspace_idx.to_string());
+    tooltip.push_str(" : ");
+    tooltip.push_str(workspace_name.unwrap_or(""));
+    tooltip.push('\n');
+    tooltip.push_str(app_id);
+    tooltip.push('\n');
+    tooltip.push_str(app_title.unwrap_or(""));
+    tooltip
 }
 
 fn load_css() {
