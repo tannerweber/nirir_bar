@@ -117,22 +117,11 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
                     }
                 }
 
-                // Clear list of workspaces
-                for w in &app_windows {
-                    let content_box: Box =
-                        w.child().unwrap().downcast().unwrap();
-                    let list: ListBox =
-                        content_box.first_child().unwrap().downcast().unwrap();
-                    list.remove_all();
-                }
+                clear_app_windows_list(&app_windows);
 
                 for workspace in &app_state.niri_state.workspaces {
                     let workspace_id = workspace.id;
-                    let row_content = Box::builder()
-                        .orientation(Orientation::Horizontal)
-                        .spacing(0)
-                        .css_classes(["workspace-row"])
-                        .build();
+                    let row_content = make_workspace_content_box();
                     if workspace.is_focused {
                         row_content.add_css_class("focused-workspace");
                     }
@@ -141,28 +130,8 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
                         if let Some(id) = window.workspace_id
                             && id == workspace_id
                         {
-                            let app_id = window.app_id.as_ref().unwrap();
-                            let tooltip = make_tooltip(
-                                workspace.idx,
-                                workspace.name.as_deref(),
-                                app_id,
-                                window.title.as_deref(),
-                            );
-                            let css_class = if window.is_focused {
-                                "app-button-focused"
-                            } else {
-                                "app-button-unfocused"
-                            };
-                            let button = Button::builder()
-                                .css_classes([css_class])
-                                .child(
-                                    &Image::builder()
-                                        .icon_name(app_id)
-                                        .icon_size(gtk::IconSize::Large)
-                                        .tooltip_text(tooltip)
-                                        .build(),
-                                )
-                                .build();
+                            let button =
+                                make_app_icon_button(workspace, window);
                             let window_id = window.id;
                             button.connect_clicked(clone!(
                                 #[strong]
@@ -195,25 +164,24 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
                                 DragAction::MOVE,
                             );
                             drop_target.connect_drop(move |_, value, _, _| {
-                                match value.get::<u64>() {
-                                    Ok(wid) => {
-                                        println!("RECEIVED WINDOW ID: {wid}");
-                                        let mut niri_socket =
-                                            socket::Socket::connect().unwrap();
-                                        niri_socket
-                                            .send(Request::Action(
-                                                Action::MoveWindowToWorkspace {
-                                                    window_id: Some(wid),
-                                                    reference: WorkspaceReferenceArg::Id(workspace_id),
-                                                    focus: false,
-                                                },
-                                            ))
-                                            .unwrap()
-                                            .unwrap();
-                                        true
-                                    }
-                                    Err(_) => false,
-                                }
+                                value.get::<u64>().is_ok_and(|wid| {
+                                    let mut niri_socket =
+                                        socket::Socket::connect().unwrap();
+                                    niri_socket
+                                        .send(Request::Action(
+                                            Action::MoveWindowToWorkspace {
+                                                window_id: Some(wid),
+                                                reference:
+                                                    WorkspaceReferenceArg::Id(
+                                                        workspace_id,
+                                                    ),
+                                                focus: false,
+                                            },
+                                        ))
+                                        .unwrap()
+                                        .unwrap();
+                                    true
+                                })
                             });
                             button.add_controller(drop_target);
 
@@ -352,6 +320,48 @@ fn make_tooltip(
     tooltip.push('\n');
     tooltip.push_str(app_title.unwrap_or(""));
     tooltip
+}
+
+// ApplicationWindow -> Box -> ListBox
+fn clear_app_windows_list(app_windows: &[ApplicationWindow]) {
+    for w in app_windows {
+        let content_box: Box = w.child().unwrap().downcast().unwrap();
+        let list: ListBox =
+            content_box.first_child().unwrap().downcast().unwrap();
+        list.remove_all();
+    }
+}
+
+fn make_workspace_content_box() -> Box {
+    Box::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(0)
+        .css_classes(["workspace-row"])
+        .build()
+}
+
+fn make_app_icon_button(workspace: &Workspace, window: &Window) -> Button {
+    let tooltip = make_tooltip(
+        workspace.idx,
+        workspace.name.as_deref(),
+        window.app_id.as_deref().unwrap_or(""),
+        window.title.as_deref(),
+    );
+    let css_class = if window.is_focused {
+        "app-button-focused"
+    } else {
+        "app-button-unfocused"
+    };
+    Button::builder()
+        .css_classes([css_class])
+        .child(
+            &Image::builder()
+                .icon_name(window.app_id.as_deref().unwrap_or(""))
+                .icon_size(gtk::IconSize::Large)
+                .tooltip_text(tooltip)
+                .build(),
+        )
+        .build()
 }
 
 fn load_css() {
