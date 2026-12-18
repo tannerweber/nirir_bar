@@ -127,10 +127,17 @@ impl NiriState {
                     && id == workspace.id
                 {
                     let app_id = window.app_id.as_ref().unwrap();
+                    let tooltip = Self::make_tooltip(
+                        workspace.idx,
+                        workspace.name.as_deref(),
+                        app_id,
+                        window.title.as_deref(),
+                    );
                     row_content.append(
                         &Image::builder()
                             .icon_name(app_id)
                             .icon_size(gtk::IconSize::Large)
+                            .tooltip_text(tooltip)
                             .build(),
                     );
                 }
@@ -147,6 +154,23 @@ impl NiriState {
                 }
             }
         }
+    }
+
+    fn make_tooltip(
+        workspace_idx: u8,
+        workspace_name: Option<&str>,
+        app_id: &str,
+        app_title: Option<&str>,
+    ) -> String {
+        let mut tooltip = "".to_string();
+        tooltip.push_str(&workspace_idx.to_string());
+        tooltip.push_str(" : ");
+        tooltip.push_str(workspace_name.unwrap_or(&""));
+        tooltip.push('\n');
+        tooltip.push_str(app_id);
+        tooltip.push('\n');
+        tooltip.push_str(app_title.unwrap_or(&""));
+        tooltip
     }
 }
 
