@@ -1,12 +1,11 @@
 :root {
   --primary-bg-color: #181825;
   --dark-bg-color: #11111b;
+  --selected-app-bg-color: #333335;
 }
 
 box.focused-workspace {
-  background-color: var(--dark-bg-color);
-  border-radius: 6px;
-  padding: 2px;
+  background-color: transparent;
 }
 
 .workspace-row {
@@ -18,7 +17,20 @@ box.focused-workspace {
 }
 
 .workspace-list {
-  background-color: var(--primary-bg-color);
+  background-color: var(--dark-bg-color);
+  border-radius: 10px;
+  padding: 2px;
+}
+
+.app-button-unfocused {
+  background-color: transparent;
+  border-color: transparent;
+  border-radius: 6px;
+  padding: 2px;
+}
+
+.app-button-focused {
+  background-color: var(--selected-app-bg-color);
   border-radius: 6px;
   padding: 2px;
 }

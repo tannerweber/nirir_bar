@@ -1,11 +1,11 @@
 use glib::clone;
 use gtk::gdk::prelude::*;
 use gtk::gdk::{Display, Monitor};
-use gtk::prelude::*;
 use gtk::{
     Application, ApplicationWindow, Box, CssProvider, Image, ListBox,
     Orientation, SelectionMode, gio, glib,
 };
+use gtk::{Button, prelude::*};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use niri_ipc::{Event, Request, Response, Window, Workspace, socket};
 
@@ -112,6 +112,9 @@ impl NiriState {
         }
 
         self.workspaces.sort_by_key(|w| w.idx);
+        self.windows.sort_by_key(|w| {
+            w.layout.pos_in_scrolling_layout.unwrap_or((1, 1)).0
+        });
 
         for workspace in &self.workspaces {
             let row_content = Box::builder()
@@ -133,13 +136,23 @@ impl NiriState {
                         app_id,
                         window.title.as_deref(),
                     );
-                    row_content.append(
-                        &Image::builder()
-                            .icon_name(app_id)
-                            .icon_size(gtk::IconSize::Large)
-                            .tooltip_text(tooltip)
-                            .build(),
-                    );
+                    let css_class = if window.is_focused {
+                        "app-button-focused"
+                    } else {
+                        "app-button-unfocused"
+                    };
+                    let button = Button::builder()
+                        .css_classes([css_class])
+                        .child(
+                            &Image::builder()
+                                .icon_name(app_id)
+                                .icon_size(gtk::IconSize::Large)
+                                .tooltip_text(tooltip)
+                                .build(),
+                        )
+                        .build();
+
+                    row_content.append(&button);
                 }
             }
             for w in app_windows {
@@ -165,11 +178,11 @@ impl NiriState {
         let mut tooltip = "".to_string();
         tooltip.push_str(&workspace_idx.to_string());
         tooltip.push_str(" : ");
-        tooltip.push_str(workspace_name.unwrap_or(&""));
+        tooltip.push_str(workspace_name.unwrap_or(""));
         tooltip.push('\n');
         tooltip.push_str(app_id);
         tooltip.push('\n');
-        tooltip.push_str(app_title.unwrap_or(&""));
+        tooltip.push_str(app_title.unwrap_or(""));
         tooltip
     }
 }
