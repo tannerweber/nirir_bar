@@ -1,3 +1,4 @@
+use async_channel::bounded;
 use glib::clone;
 use gtk::gdk::{ContentProvider, Display, Monitor};
 use gtk::gdk::{DragAction, prelude::*};
@@ -18,7 +19,7 @@ const TITLE: &str = "Nirir Bar";
 fn main() -> glib::ExitCode {
     let app = Application::builder().application_id(APP_ID).build();
     app.connect_startup(|_| load_css());
-    app.connect_activate(build_ui);
+    app.connect_activate(build_ui_wrapper);
     app.run()
 }
 
@@ -27,13 +28,19 @@ struct AppState {
     niri_state: NiriState,
 }
 
-fn build_ui(app: &Application) {
+fn build_ui_wrapper(app: &Application) {
+    if let Err(err) = build_ui(app) {
+        eprintln!("{err}");
+    }
+}
+
+fn build_ui(app: &Application) -> Result<(), std::io::Error> {
     // let mut app_state = RefCell::<AppState>::default();
     let mut app_state = AppState::default();
-    let mut niri_socket = socket::Socket::connect().unwrap();
+    let mut niri_socket = socket::Socket::connect()?;
 
     // Create channel that can hold at most 1 message at a time
-    let (sender, receiver) = async_channel::bounded::<Message>(1);
+    let (sender, receiver) = bounded::<Message>(1);
 
     // The long running operation runs in a separate thread
     gio::spawn_blocking(move || {
@@ -123,12 +130,13 @@ fn build_ui(app: &Application) {
                     let workspace_id = workspace.id;
                     let row_content = Box::builder()
                         .orientation(Orientation::Horizontal)
-                        .spacing(5)
+                        .spacing(0)
                         .css_classes(["workspace-row"])
                         .build();
                     if workspace.is_focused {
                         row_content.add_css_class("focused-workspace");
                     }
+                    // Make the button and icon for the window
                     for window in &app_state.niri_state.windows {
                         if let Some(id) = window.workspace_id
                             && id == workspace_id
@@ -212,6 +220,7 @@ fn build_ui(app: &Application) {
                             row_content.append(&button);
                         }
                     }
+                    // Append workspaces to the lists
                     for w in &app_windows {
                         let content_box: Box =
                             w.child().unwrap().downcast().unwrap();
@@ -239,6 +248,8 @@ fn build_ui(app: &Application) {
     for w in &app_windows {
         w.present();
     }
+
+    Ok(())
 }
 
 #[derive(Debug, Clone, Default)]
