@@ -135,34 +135,14 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
                         make_workspace_content_box(workspace.is_focused);
                     let gesture = GestureClick::new();
                     gesture.connect_released(clone!(move |_, _, _, _| {
-                        socket::Socket::connect()
-                            .unwrap()
-                            .send(Request::Action(Action::FocusWorkspace {
-                                reference: WorkspaceReferenceArg::Id(
-                                    workspace_id,
-                                ),
-                            }))
-                            .unwrap()
-                            .unwrap();
+                        focus_workspace(workspace_id);
                     }));
                     row_content.add_controller(gesture);
                     let row_drop_target =
                         DropTarget::new(u64::static_type(), DragAction::MOVE);
                     row_drop_target.connect_drop(move |_, value, _, _| {
                         value.get::<u64>().is_ok_and(|wid| {
-                            socket::Socket::connect()
-                                .unwrap()
-                                .send(Request::Action(
-                                    Action::MoveWindowToWorkspace {
-                                        window_id: Some(wid),
-                                        reference: WorkspaceReferenceArg::Id(
-                                            workspace_id,
-                                        ),
-                                        focus: false,
-                                    },
-                                ))
-                                .unwrap()
-                                .unwrap();
+                            move_window_to_workspace(wid, workspace_id);
                             true
                         })
                     });
@@ -180,15 +160,7 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
                                 #[strong]
                                 window_id,
                                 move |_| {
-                                    socket::Socket::connect()
-                                        .unwrap()
-                                        .send(Request::Action(
-                                            Action::FocusWindow {
-                                                id: window_id,
-                                            },
-                                        ))
-                                        .unwrap()
-                                        .unwrap();
+                                    focus_window(window_id);
                                 }
                             ));
 
@@ -219,20 +191,7 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
                             );
                             drop_target.connect_drop(move |_, value, _, _| {
                                 value.get::<u64>().is_ok_and(|wid| {
-                                    socket::Socket::connect()
-                                        .unwrap()
-                                        .send(Request::Action(
-                                            Action::MoveWindowToWorkspace {
-                                                window_id: Some(wid),
-                                                reference:
-                                                    WorkspaceReferenceArg::Id(
-                                                        workspace_id,
-                                                    ),
-                                                focus: false,
-                                            },
-                                        ))
-                                        .unwrap()
-                                        .unwrap();
+                                    move_window_to_workspace(wid, workspace_id);
                                     true
                                 })
                             });
@@ -421,6 +380,36 @@ fn make_app_icon_button(workspace: &Workspace, window: &Window) -> Button {
                 .build(),
         )
         .build()
+}
+
+fn move_window_to_workspace(window_id: u64, workspace_id: u64) {
+    socket::Socket::connect()
+        .unwrap()
+        .send(Request::Action(Action::MoveWindowToWorkspace {
+            window_id: Some(window_id),
+            reference: WorkspaceReferenceArg::Id(workspace_id),
+            focus: false,
+        }))
+        .unwrap()
+        .unwrap();
+}
+
+fn focus_window(window_id: u64) {
+    socket::Socket::connect()
+        .unwrap()
+        .send(Request::Action(Action::FocusWindow { id: window_id }))
+        .unwrap()
+        .unwrap();
+}
+
+fn focus_workspace(workspace_id: u64) {
+    socket::Socket::connect()
+        .unwrap()
+        .send(Request::Action(Action::FocusWorkspace {
+            reference: WorkspaceReferenceArg::Id(workspace_id),
+        }))
+        .unwrap()
+        .unwrap();
 }
 
 fn load_css() {
