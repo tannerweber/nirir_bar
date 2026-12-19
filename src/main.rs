@@ -5,7 +5,7 @@ use gtk::gdk::{ContentProvider, Display, Monitor};
 use gtk::gdk::{DragAction, prelude::*};
 use gtk::{
     Application, ApplicationWindow, Box, CssProvider, DragSource, DropTarget,
-    Image, ListBox, Orientation, SelectionMode, gio, glib,
+    GestureClick, Image, ListBox, Orientation, SelectionMode, gio, glib,
 };
 use gtk::{Button, prelude::*};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
@@ -48,10 +48,10 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
     let mut app_state = AppState::default();
     let mut niri_socket = socket::Socket::connect()?;
 
-    // Create channel that can hold at most 1 message at a time
+    // Channel for communicating with niri receiver thread
     let (sender, receiver) = bounded::<Message>(1);
 
-    // The long running operation runs in a separate thread
+    // Thread for receiving events from niri
     gio::spawn_blocking(move || {
         let mut niri_state = NiriState::default();
         let reply = niri_socket.send(Request::Workspaces).unwrap().unwrap();
@@ -134,6 +134,19 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
                     let workspace_id = workspace.id;
                     let row_content =
                         make_workspace_content_box(workspace.is_focused);
+                    let gesture = GestureClick::new();
+                    gesture.connect_released(clone!(move |_, _, _, _| {
+                        socket::Socket::connect()
+                            .unwrap()
+                            .send(Request::Action(Action::FocusWorkspace {
+                                reference: WorkspaceReferenceArg::Id(
+                                    workspace_id,
+                                ),
+                            }))
+                            .unwrap()
+                            .unwrap();
+                    }));
+                    row_content.add_controller(gesture);
 
                     // Make the button and icon for the window
                     for window in &app_state.niri_state.windows {
@@ -147,9 +160,8 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
                                 #[strong]
                                 window_id,
                                 move |_| {
-                                    let mut niri_socket =
-                                        socket::Socket::connect().unwrap();
-                                    niri_socket
+                                    socket::Socket::connect()
+                                        .unwrap()
                                         .send(Request::Action(
                                             Action::FocusWindow {
                                                 id: window_id,
@@ -175,9 +187,8 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
                             );
                             drop_target.connect_drop(move |_, value, _, _| {
                                 value.get::<u64>().is_ok_and(|wid| {
-                                    let mut niri_socket =
-                                        socket::Socket::connect().unwrap();
-                                    niri_socket
+                                    socket::Socket::connect()
+                                        .unwrap()
                                         .send(Request::Action(
                                             Action::MoveWindowToWorkspace {
                                                 window_id: Some(wid),
@@ -321,7 +332,7 @@ fn make_tooltip(
     app_id: &str,
     app_title: Option<&str>,
 ) -> String {
-    let mut tooltip = "".to_string();
+    let mut tooltip = String::new();
     tooltip.push_str(&workspace_idx.to_string());
     tooltip.push_str(" : ");
     tooltip.push_str(workspace_name.unwrap_or(""));
