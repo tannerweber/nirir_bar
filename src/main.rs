@@ -1,13 +1,12 @@
 use async_channel::bounded;
 use clap::Parser;
 use glib::clone;
-use gtk::gdk::{ContentProvider, Display, Monitor};
-use gtk::gdk::{DragAction, prelude::*};
+use gtk::gdk::{ContentProvider, Display, DragAction, Monitor, prelude::*};
 use gtk::{
-    Application, ApplicationWindow, Box, CssProvider, DragSource, DropTarget,
-    GestureClick, Image, ListBox, Orientation, SelectionMode, gio, glib,
+    Application, ApplicationWindow, Box, Button, CssProvider, DragSource,
+    DropTarget, GestureClick, IconLookupFlags, IconTheme, Image, ListBox,
+    Orientation, SelectionMode, TextDirection, gio, glib, prelude::*,
 };
-use gtk::{Button, prelude::*};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use niri_ipc::{
     Action, Event, Request, Response, Window, Workspace, WorkspaceReferenceArg,
@@ -44,9 +43,9 @@ fn build_ui_wrapper(app: &Application) {
 }
 
 fn build_ui(app: &Application) -> Result<(), std::io::Error> {
-    // let mut app_state = RefCell::<AppState>::default();
     let mut app_state = AppState::default();
     let mut niri_socket = socket::Socket::connect()?;
+    let theme = IconTheme::for_display(&Display::default().unwrap());
 
     // Channel for communicating with niri receiver thread
     let (sender, receiver) = bounded::<Message>(1);
@@ -179,6 +178,18 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
                                     &window_id.to_value(),
                                 ))
                                 .build();
+                            drag_source.set_icon(
+                                Some(&theme.lookup_icon(
+                                    window.app_id.as_deref().unwrap_or(""),
+                                    &[],
+                                    32,
+                                    32,
+                                    TextDirection::None,
+                                    IconLookupFlags::empty(),
+                                )),
+                                0,
+                                0,
+                            );
                             button.add_controller(drag_source);
 
                             let drop_target = DropTarget::new(
