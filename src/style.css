@@ -2,22 +2,34 @@
   --primary-bg-color: #181825;
   --dark-bg-color: #11111b;
   --selected-app-bg-color: #333335;
+  --drop-hover-color: #222244;
+  --drop-hover-middle-color: #444466;
+  --border-radius: 6px;
 }
 
 .workspace-row-focused {
   background-color: transparent;
+  border-radius: var(--border-radius);
 }
 
 .workspace-row {
   background-color: transparent;
+  border-radius: var(--border-radius);
+}
+
+.workspace-row-drop-hover {
+  background-color: var(--drop-hover-color);
+  border-radius: var(--border-radius);
 }
 
 .middle-row {
   background-color: transparent;
+  border-radius: var(--border-radius);
 }
 
-.workspace-row-button {
-  background-color: transparent;
+.middle-row-drop-hover {
+  background-color: var(--drop-hover-middle-color);
+  border-radius: var(--border-radius);
 }
 
 .main-window {
@@ -33,12 +45,18 @@
 .app-button-unfocused {
   background-color: transparent;
   border-color: transparent;
-  border-radius: 6px;
+  border-radius: var(--border-radius);
   padding: 2px;
 }
 
 .app-button-focused {
   background-color: var(--selected-app-bg-color);
-  border-radius: 6px;
+  border-radius: var(--border-radius);
   padding: 2px;
+}
+
+list > row {
+  margin: 0;
+  padding: 0;
+  border: none;
 }

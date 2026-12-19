@@ -151,6 +151,17 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
                             true
                         })
                     });
+                    row_drop_target.connect_enter(move |dt, _, _| {
+                        let the_box: Box =
+                            dt.widget().unwrap().downcast().unwrap();
+                        the_box.set_css_classes(&["workspace-row-drop-hover"]);
+                        DragAction::NONE
+                    });
+                    row_drop_target.connect_leave(move |dt| {
+                        let the_box: Box =
+                            dt.widget().unwrap().downcast().unwrap();
+                        the_box.set_css_classes(&["workspace-row"]);
+                    });
                     row_content.add_controller(row_drop_target);
 
                     // Make the button and icon for the window
@@ -241,6 +252,25 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
                                     })
                                 },
                             ));
+                            middle_row_drop_target.connect_enter(
+                                move |dt, _, _| {
+                                    let the_box: Box = dt
+                                        .widget()
+                                        .unwrap()
+                                        .downcast()
+                                        .unwrap();
+                                    the_box.set_css_classes(&[
+                                        "middle-row-drop-hover",
+                                    ]);
+                                    DragAction::NONE
+                                },
+                            );
+                            middle_row_drop_target.connect_leave(move |dt| {
+                                let the_box: Box =
+                                    dt.widget().unwrap().downcast().unwrap();
+                                the_box.set_css_classes(&["middle-row"]);
+                            });
+
                             middle_row.add_controller(middle_row_drop_target);
                             list.append(&middle_row);
                             list.append(&row_content);
