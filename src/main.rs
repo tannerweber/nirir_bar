@@ -146,6 +146,27 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
                             .unwrap();
                     }));
                     row_content.add_controller(gesture);
+                    let row_drop_target =
+                        DropTarget::new(u64::static_type(), DragAction::MOVE);
+                    row_drop_target.connect_drop(move |_, value, _, _| {
+                        value.get::<u64>().is_ok_and(|wid| {
+                            socket::Socket::connect()
+                                .unwrap()
+                                .send(Request::Action(
+                                    Action::MoveWindowToWorkspace {
+                                        window_id: Some(wid),
+                                        reference: WorkspaceReferenceArg::Id(
+                                            workspace_id,
+                                        ),
+                                        focus: false,
+                                    },
+                                ))
+                                .unwrap()
+                                .unwrap();
+                            true
+                        })
+                    });
+                    row_content.add_controller(row_drop_target);
 
                     // Make the button and icon for the window
                     for window in &app_state.niri_state.windows {
