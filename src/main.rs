@@ -18,6 +18,8 @@ const APP_ID: &str = "com.github.tannerweber.nirir_bar";
 const TITLE: &str = "Nirir Bar";
 const DEFAULT_WIDTH: i32 = 90;
 const WORKSPACE_ROW_HEIGHT: i32 = 25;
+const MIDDLE_ROW_HEIGHT: i32 = 10;
+const TEMP_WORK_NAME: &str = "NIRIR_TEMP_WORKSPACE";
 
 static VERBOSE: AtomicBool = AtomicBool::new(false);
 
@@ -131,6 +133,9 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
 
                 for workspace in &app_state.niri_state.workspaces {
                     let workspace_id = workspace.id;
+                    let workspace_idx = workspace.idx;
+                    let workspace_output = workspace.output.as_ref().unwrap();
+
                     let row_content =
                         make_workspace_content_box(workspace.is_focused);
                     let gesture = GestureClick::new();
@@ -200,7 +205,7 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
                             row_content.append(&button);
                         }
                     }
-                    // Append workspaces to the lists
+                    // Append the workspace row to the correct list
                     for w in &app_windows {
                         let content_box: Box =
                             w.child().unwrap().downcast().unwrap();
@@ -217,6 +222,27 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
                             .to_string();
                         let output = workspace.output.as_ref().unwrap();
                         if connector == *output {
+                            let middle_row = make_middle_row_content_box();
+                            let middle_row_drop_target = DropTarget::new(
+                                u64::static_type(),
+                                DragAction::MOVE,
+                            );
+                            middle_row_drop_target.connect_drop(clone!(
+                                #[strong]
+                                workspace_output,
+                                move |_, value, _, _| {
+                                    value.get::<u64>().is_ok_and(|wid| {
+                                        move_window_between_workspaces(
+                                            wid,
+                                            workspace_idx,
+                                            &workspace_output,
+                                        );
+                                        true
+                                    })
+                                },
+                            ));
+                            middle_row.add_controller(middle_row_drop_target);
+                            list.append(&middle_row);
                             list.append(&row_content);
                         }
                     }
@@ -358,6 +384,15 @@ fn make_workspace_content_box(focused: bool) -> Box {
         .build()
 }
 
+fn make_middle_row_content_box() -> Box {
+    Box::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(0)
+        .css_classes(["middle-row"])
+        .height_request(MIDDLE_ROW_HEIGHT)
+        .build()
+}
+
 fn make_app_icon_button(workspace: &Workspace, window: &Window) -> Button {
     let tooltip = make_tooltip(
         workspace.idx,
@@ -392,6 +427,89 @@ fn move_window_to_workspace(window_id: u64, workspace_id: u64) {
         }))
         .unwrap()
         .unwrap();
+}
+
+fn move_window_to_workspace_name(window_id: u64, workspace_name: &str) {
+    socket::Socket::connect()
+        .unwrap()
+        .send(Request::Action(Action::MoveWindowToWorkspace {
+            window_id: Some(window_id),
+            reference: WorkspaceReferenceArg::Name(workspace_name.to_string()),
+            focus: false,
+        }))
+        .unwrap()
+        .unwrap();
+}
+
+fn name_last_workspace(output: &str) {
+    let id = get_last_workspace_id(output);
+
+    socket::Socket::connect()
+        .unwrap()
+        .send(Request::Action(Action::SetWorkspaceName {
+            name: TEMP_WORK_NAME.to_string(),
+            workspace: Some(WorkspaceReferenceArg::Id(id)),
+        }))
+        .unwrap()
+        .unwrap();
+}
+
+/// Moves the window to a new workspace above the one specified.
+fn move_window_between_workspaces(
+    window_id: u64,
+    desination_index: u8,
+    workspace_output: &str,
+) {
+    let desination_idx = desination_index as usize;
+    name_last_workspace(workspace_output);
+
+    socket::Socket::connect()
+        .unwrap()
+        .send(Request::Action(Action::MoveWorkspaceToIndex {
+            index: desination_idx,
+            reference: Some(WorkspaceReferenceArg::Name(
+                TEMP_WORK_NAME.to_string(),
+            )),
+        }))
+        .unwrap()
+        .unwrap();
+
+    move_window_to_workspace_name(window_id, TEMP_WORK_NAME);
+    unset_temp_workspace_name();
+}
+
+fn unset_temp_workspace_name() {
+    socket::Socket::connect()
+        .unwrap()
+        .send(Request::Action(Action::UnsetWorkspaceName {
+            reference: Some(WorkspaceReferenceArg::Name(
+                TEMP_WORK_NAME.to_string(),
+            )),
+        }))
+        .unwrap()
+        .unwrap();
+}
+
+/// Returns the id of the highest index workspace for the given output.
+fn get_last_workspace_id(output: &str) -> u64 {
+    let mut last_workspace_id: u64 = 0;
+    let mut last_workspace_index: u8 = 0;
+    if let Response::Workspaces(workspaces) = socket::Socket::connect()
+        .unwrap()
+        .send(Request::Workspaces)
+        .unwrap()
+        .unwrap()
+    {
+        for workspace in workspaces {
+            if workspace.output.unwrap() == output
+                && workspace.idx >= last_workspace_index
+            {
+                last_workspace_index = workspace.idx;
+                last_workspace_id = workspace.id;
+            }
+        }
+    }
+    last_workspace_id
 }
 
 fn focus_window(window_id: u64) {
