@@ -3,9 +3,9 @@ use clap::Parser;
 use glib::clone;
 use gtk::gdk::{ContentProvider, Display, DragAction, Monitor, prelude::*};
 use gtk::{
-    Application, ApplicationWindow, Box, Button, CssProvider, DragSource,
-    DropTarget, GestureClick, IconLookupFlags, IconTheme, Image, Orientation,
-    TextDirection, gio, glib, prelude::*,
+    Application, ApplicationWindow, Box, Button, CenterBox, CssProvider,
+    DragSource, DropTarget, GestureClick, IconLookupFlags, IconTheme, Image,
+    Orientation, TextDirection, gio, glib, prelude::*,
 };
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use niri_ipc::{
@@ -16,7 +16,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const APP_ID: &str = "com.github.tannerweber.nirir_bar";
 const TITLE: &str = "Nirir Bar";
-const DEFAULT_WIDTH: i32 = 90;
 const WORKSPACE_WIDTH: i32 = 25;
 const MIDDLE_WORKSPACE_WIDTH: i32 = 25;
 const TEMP_WORK_NAME: &str = "NIRIR_TEMP_WORKSPACE";
@@ -85,13 +84,28 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
 
     // Create an ApplicationWindow for each monitor
     for m in monitors {
-        let window_content = Box::builder()
+        let window_content = CenterBox::builder()
             .orientation(Orientation::Horizontal)
             .css_classes(["main-window"])
             .build();
+        let section_left = Box::builder()
+            .css_classes(["section"])
+            .name("section-left")
+            .build();
+        let section_middle = Box::builder()
+            .css_classes(["section"])
+            .name("section-middle")
+            .build();
+        let section_right = Box::builder()
+            .css_classes(["section"])
+            .name("section-right")
+            .build();
         let list = Box::builder().css_classes(["workspace-list"]).build();
 
-        window_content.append(&list);
+        section_middle.append(&list);
+        window_content.set_start_widget(Some(&section_left));
+        window_content.set_center_widget(Some(&section_middle));
+        window_content.set_end_widget(Some(&section_right));
 
         let app_window = ApplicationWindow::new(app);
         app_window.init_layer_shell();
@@ -99,7 +113,7 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
         app_window.auto_exclusive_zone_enable();
         app_window.set_monitor(Some(&m));
         app_window.set_anchor(Edge::Top, true);
-        app_window.set_default_size(DEFAULT_WIDTH, 0);
+        app_window.set_default_size(m.geometry().width(), 0);
         app_window.set_title(Some(TITLE));
         app_window.set_child(Some(&window_content));
         app_window.set_focusable(true);
@@ -216,9 +230,14 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
                     }
                     // Append the workspace row to the correct list
                     for w in &app_windows {
-                        let content_box: Box =
+                        let content_box: CenterBox =
                             w.child().unwrap().downcast().unwrap();
-                        let list: Box = content_box
+                        let section_box: Box = content_box
+                            .center_widget()
+                            .unwrap()
+                            .downcast()
+                            .unwrap();
+                        let list: Box = section_box
                             .first_child()
                             .unwrap()
                             .downcast()
@@ -388,11 +407,14 @@ fn make_tooltip(
     tooltip
 }
 
-// ApplicationWindow -> Box -> Box (list of workspaces) -> Box (workspace)
+/// `ApplicationWindow -> CenterBox -> Box (section)
+/// -> Box (list of workspaces) -> Box (workspace)`
 fn clear_app_windows_list(app_windows: &[ApplicationWindow]) {
     for w in app_windows {
-        let content_box: Box = w.child().unwrap().downcast().unwrap();
-        let list: Box = content_box.first_child().unwrap().downcast().unwrap();
+        let content_box: CenterBox = w.child().unwrap().downcast().unwrap();
+        let section_box: Box =
+            content_box.center_widget().unwrap().downcast().unwrap();
+        let list: Box = section_box.first_child().unwrap().downcast().unwrap();
         while let Some(child) = list.first_child() {
             list.remove(&child);
         }

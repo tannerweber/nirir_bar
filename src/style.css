@@ -38,7 +38,11 @@
 }
 
 .main-window {
-  background-color: transparent;
+  background-color: var(--primary-bg-color);
+}
+
+.section {
+  background-color: var(--primary-bg-color);
 }
 
 .workspace-list {
