@@ -4,8 +4,8 @@ use glib::clone;
 use gtk::gdk::{ContentProvider, Display, DragAction, Monitor, prelude::*};
 use gtk::{
     Application, ApplicationWindow, Box, Button, CssProvider, DragSource,
-    DropTarget, GestureClick, IconLookupFlags, IconTheme, Image, ListBox,
-    Orientation, SelectionMode, TextDirection, gio, glib, prelude::*,
+    DropTarget, GestureClick, IconLookupFlags, IconTheme, Image, Orientation,
+    TextDirection, gio, glib, prelude::*,
 };
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use niri_ipc::{
@@ -17,8 +17,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const APP_ID: &str = "com.github.tannerweber.nirir_bar";
 const TITLE: &str = "Nirir Bar";
 const DEFAULT_WIDTH: i32 = 90;
-const WORKSPACE_ROW_HEIGHT: i32 = 25;
-const MIDDLE_ROW_HEIGHT: i32 = 10;
+const WORKSPACE_WIDTH: i32 = 25;
+const MIDDLE_WORKSPACE_WIDTH: i32 = 25;
 const TEMP_WORK_NAME: &str = "NIRIR_TEMP_WORKSPACE";
 
 static VERBOSE: AtomicBool = AtomicBool::new(false);
@@ -83,15 +83,13 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
     let monitors: Vec<Monitor> = get_monitors();
     let mut app_windows: Vec<ApplicationWindow> = Vec::new();
 
+    // Create an ApplicationWindow for each monitor
     for m in monitors {
         let window_content = Box::builder()
-            .orientation(Orientation::Vertical)
+            .orientation(Orientation::Horizontal)
             .css_classes(["main-window"])
             .build();
-        let list = ListBox::builder()
-            .selection_mode(SelectionMode::None)
-            .css_classes(["workspace-list"])
-            .build();
+        let list = Box::builder().css_classes(["workspace-list"]).build();
 
         window_content.append(&list);
 
@@ -100,7 +98,7 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
         app_window.set_layer(Layer::Top);
         app_window.auto_exclusive_zone_enable();
         app_window.set_monitor(Some(&m));
-        app_window.set_anchor(Edge::Left, true);
+        app_window.set_anchor(Edge::Top, true);
         app_window.set_default_size(DEFAULT_WIDTH, 0);
         app_window.set_title(Some(TITLE));
         app_window.set_child(Some(&window_content));
@@ -160,7 +158,7 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
                     row_drop_target.connect_leave(move |dt| {
                         let the_box: Box =
                             dt.widget().unwrap().downcast().unwrap();
-                        the_box.set_css_classes(&["workspace-row"]);
+                        the_box.set_css_classes(&["workspace-row-unfocused"]);
                     });
                     row_content.add_controller(row_drop_target);
 
@@ -220,7 +218,7 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
                     for w in &app_windows {
                         let content_box: Box =
                             w.child().unwrap().downcast().unwrap();
-                        let list: ListBox = content_box
+                        let list: Box = content_box
                             .first_child()
                             .unwrap()
                             .downcast()
@@ -390,13 +388,14 @@ fn make_tooltip(
     tooltip
 }
 
-// ApplicationWindow -> Box -> ListBox
+// ApplicationWindow -> Box -> Box (list of workspaces) -> Box (workspace)
 fn clear_app_windows_list(app_windows: &[ApplicationWindow]) {
     for w in app_windows {
         let content_box: Box = w.child().unwrap().downcast().unwrap();
-        let list: ListBox =
-            content_box.first_child().unwrap().downcast().unwrap();
-        list.remove_all();
+        let list: Box = content_box.first_child().unwrap().downcast().unwrap();
+        while let Some(child) = list.first_child() {
+            list.remove(&child);
+        }
     }
 }
 
@@ -404,13 +403,13 @@ fn make_workspace_content_box(focused: bool) -> Box {
     let css_class = if focused {
         "workspace-row-focused"
     } else {
-        "workspace-row"
+        "workspace-row-unfocused"
     };
     Box::builder()
         .orientation(Orientation::Horizontal)
         .spacing(0)
         .css_classes([css_class])
-        .height_request(WORKSPACE_ROW_HEIGHT)
+        .width_request(WORKSPACE_WIDTH)
         .build()
 }
 
@@ -419,7 +418,7 @@ fn make_middle_row_content_box() -> Box {
         .orientation(Orientation::Horizontal)
         .spacing(0)
         .css_classes(["middle-row"])
-        .height_request(MIDDLE_ROW_HEIGHT)
+        .width_request(MIDDLE_WORKSPACE_WIDTH)
         .build()
 }
 

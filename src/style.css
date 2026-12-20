@@ -1,20 +1,25 @@
 :root {
   --primary-bg-color: #181825;
   --dark-bg-color: #11111b;
-  --selected-app-bg-color: #333335;
+  --selected-app-bg-color: #555577;
   --drop-hover-color: #222244;
   --drop-hover-middle-color: #444466;
+  --focused-workspace-border-color: #aaaacc;
   --border-radius: 6px;
 }
 
 .workspace-row-focused {
   background-color: transparent;
+  border: 1px solid var(--focused-workspace-border-color);
   border-radius: var(--border-radius);
+  padding: 2px;
 }
 
-.workspace-row {
+.workspace-row-unfocused {
   background-color: transparent;
+  border: 1px solid transparent;
   border-radius: var(--border-radius);
+  padding: 2px;
 }
 
 .workspace-row-drop-hover {
@@ -37,25 +42,25 @@
 }
 
 .workspace-list {
-  background-color: var(--dark-bg-color);
+  background-color: var(--primary-bg-color);
   border-radius: 10px;
   padding: 2px;
 }
 
 .app-button-unfocused {
-  background-color: transparent;
-  border-color: transparent;
+  background-image: none;
   border-radius: var(--border-radius);
   padding: 2px;
 }
 
 .app-button-focused {
   background-color: var(--selected-app-bg-color);
+  background-image: none;
   border-radius: var(--border-radius);
   padding: 2px;
 }
 
-list > row {
+box > box {
   margin: 0;
   padding: 0;
   border: none;
