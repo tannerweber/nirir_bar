@@ -95,6 +95,8 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
 
     let monitors: Vec<Monitor> = get_monitors();
     let mut app_windows: Vec<ApplicationWindow> = Vec::new();
+    let mut workspaces_list: Vec<Box> = Vec::new();
+    let mut clocks: Vec<Label> = Vec::new();
 
     // Create an ApplicationWindow for each monitor
     for m in monitors {
@@ -126,33 +128,30 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
         app_window.set_child(Some(&window_content));
         app_window.set_focusable(true);
         app_window.add_css_class("main-window");
+
         app_windows.push(app_window);
+        workspaces_list.push(list);
+        clocks.push(clock);
     }
 
     // Execute time thread
     glib::spawn_future_local(clone!(
         #[strong]
-        app_windows,
+        clocks,
         async move {
             while let Ok(datetime) = time_receiver.recv().await {
-                for w in &app_windows {
-                    let content_box: CenterBox =
-                        w.child().unwrap().downcast().unwrap();
-                    let section_box: Box =
-                        content_box.end_widget().unwrap().downcast().unwrap();
-                    let clock: Label =
-                        section_box.first_child().unwrap().downcast().unwrap();
+                for c in &clocks {
                     let text = datetime.format(TIME_FORMAT).unwrap();
-                    clock.set_text(&text);
+                    c.set_text(&text);
                 }
             }
         }
     ));
 
-    // The main loop executes the asynchronous block
+    // Execute niri messages thread
     glib::spawn_future_local(clone!(
         #[strong]
-        app_windows,
+        workspaces_list,
         async move {
             while let Ok(msg) = receiver.recv().await {
                 if VERBOSE.load(Ordering::Relaxed) {
@@ -169,7 +168,7 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
                     }
                 }
 
-                clear_app_windows_list(&app_windows);
+                clear_workspaces_list(&workspaces_list);
 
                 for workspace in &app_state.niri_state.workspaces {
                     let workspace_id = workspace.id;
@@ -257,21 +256,12 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
                         }
                     }
                     // Append the workspace row to the correct list
-                    for w in &app_windows {
-                        let content_box: CenterBox =
-                            w.child().unwrap().downcast().unwrap();
-                        let section_box: Box = content_box
-                            .center_widget()
-                            .unwrap()
-                            .downcast()
-                            .unwrap();
-                        let list: Box = section_box
-                            .first_child()
-                            .unwrap()
-                            .downcast()
-                            .unwrap();
-                        let connector = w
-                            .monitor()
+                    for list in &workspaces_list {
+                        let connector = list
+                            .display()
+                            .monitor_at_surface(
+                                &list.native().unwrap().surface().unwrap(),
+                            )
                             .unwrap()
                             .connector()
                             .unwrap()
@@ -437,12 +427,8 @@ fn make_tooltip(
 
 /// `ApplicationWindow -> CenterBox -> Box (section)
 /// -> Box (list of workspaces) -> Box (workspace)`
-fn clear_app_windows_list(app_windows: &[ApplicationWindow]) {
-    for w in app_windows {
-        let content_box: CenterBox = w.child().unwrap().downcast().unwrap();
-        let section_box: Box =
-            content_box.center_widget().unwrap().downcast().unwrap();
-        let list: Box = section_box.first_child().unwrap().downcast().unwrap();
+fn clear_workspaces_list(lists: &[Box]) {
+    for list in lists {
         while let Some(child) = list.first_child() {
             list.remove(&child);
         }
