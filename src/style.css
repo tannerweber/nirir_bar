@@ -39,6 +39,7 @@
 
 .main-window {
   background-color: var(--primary-bg-color);
+  padding: 2px;
 }
 
 .section {
@@ -62,6 +63,15 @@
   background-image: none;
   border-radius: var(--border-radius);
   padding: 2px;
+}
+
+.clock {
+  background-color: var(--dark-bg-color);
+  border-radius: 25px;
+  padding: 0px 10px;
+  margin-top: 10px;
+  margin-bottom: 10px;
+  font-size: 1.35rem;
 }
 
 box > box {

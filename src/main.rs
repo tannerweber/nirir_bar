@@ -1,11 +1,11 @@
 use async_channel::bounded;
 use clap::Parser;
-use glib::clone;
+use glib::{DateTime, clone};
 use gtk::gdk::{ContentProvider, Display, DragAction, Monitor, prelude::*};
 use gtk::{
     Application, ApplicationWindow, Box, Button, CenterBox, CssProvider,
     DragSource, DropTarget, GestureClick, IconLookupFlags, IconTheme, Image,
-    Orientation, TextDirection, gio, glib, prelude::*,
+    Label, Orientation, TextDirection, gio, glib, prelude::*,
 };
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use niri_ipc::{
@@ -13,12 +13,14 @@ use niri_ipc::{
     socket,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 const APP_ID: &str = "com.github.tannerweber.nirir_bar";
 const TITLE: &str = "Nirir Bar";
 const WORKSPACE_WIDTH: i32 = 25;
 const MIDDLE_WORKSPACE_WIDTH: i32 = 25;
 const TEMP_WORK_NAME: &str = "NIRIR_TEMP_WORKSPACE";
+const TIME_FORMAT: &str = "%l:%M %p - %A %b %d";
 
 static VERBOSE: AtomicBool = AtomicBool::new(false);
 
@@ -79,6 +81,18 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
         }
     });
 
+    // Channel for communicating with datetime
+    let (time_sender, time_receiver) = bounded::<DateTime>(1);
+
+    // Thread for date and time
+    gio::spawn_blocking(move || {
+        loop {
+            let datetime = DateTime::now_local().unwrap();
+            time_sender.send_blocking(datetime).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+
     let monitors: Vec<Monitor> = get_monitors();
     let mut app_windows: Vec<ApplicationWindow> = Vec::new();
 
@@ -88,21 +102,15 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
             .orientation(Orientation::Horizontal)
             .css_classes(["main-window"])
             .build();
-        let section_left = Box::builder()
-            .css_classes(["section"])
-            .name("section-left")
-            .build();
-        let section_middle = Box::builder()
-            .css_classes(["section"])
-            .name("section-middle")
-            .build();
-        let section_right = Box::builder()
-            .css_classes(["section"])
-            .name("section-right")
-            .build();
+        let section_left = Box::builder().css_classes(["section"]).build();
+        let section_middle = Box::builder().css_classes(["section"]).build();
+        let section_right = Box::builder().css_classes(["section"]).build();
         let list = Box::builder().css_classes(["workspace-list"]).build();
+        let clock = Label::builder().css_classes(["clock"]).build();
 
         section_middle.append(&list);
+        section_right.append(&clock);
+
         window_content.set_start_widget(Some(&section_left));
         window_content.set_center_widget(Some(&section_middle));
         window_content.set_end_widget(Some(&section_right));
@@ -120,6 +128,26 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
         app_window.add_css_class("main-window");
         app_windows.push(app_window);
     }
+
+    // Execute time thread
+    glib::spawn_future_local(clone!(
+        #[strong]
+        app_windows,
+        async move {
+            while let Ok(datetime) = time_receiver.recv().await {
+                for w in &app_windows {
+                    let content_box: CenterBox =
+                        w.child().unwrap().downcast().unwrap();
+                    let section_box: Box =
+                        content_box.end_widget().unwrap().downcast().unwrap();
+                    let clock: Label =
+                        section_box.first_child().unwrap().downcast().unwrap();
+                    let text = datetime.format(TIME_FORMAT).unwrap();
+                    clock.set_text(&text);
+                }
+            }
+        }
+    ));
 
     // The main loop executes the asynchronous block
     glib::spawn_future_local(clone!(
