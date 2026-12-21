@@ -39,6 +39,7 @@
 
 .main-window {
   background-color: var(--primary-bg-color);
+  padding: 2px;
 }
 
 .section {

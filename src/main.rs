@@ -119,7 +119,6 @@ fn build_ui(app: &Application, args: Args) {
         app_window.set_title(Some(TITLE));
         app_window.set_child(Some(&window_content));
         app_window.set_focusable(true);
-        app_window.add_css_class("main-window");
 
         app_windows.push(app_window);
         workspaces_list.push(list);
