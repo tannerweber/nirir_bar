@@ -5,7 +5,7 @@ use gtk::gdk::{ContentProvider, Display, DragAction, Monitor, prelude::*};
 use gtk::{
     Application, ApplicationWindow, Box, Button, CenterBox, CssProvider,
     DragSource, DropTarget, GestureClick, IconLookupFlags, IconTheme, Image,
-    Orientation, TextDirection, gio, glib, prelude::*,
+    Orientation, TextDirection, Widget, gio, glib, prelude::*,
 };
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use niri_ipc::{
@@ -236,17 +236,11 @@ fn build_ui(app: &Application, args: Args) {
 
                     // Append the workspace row to the correct list
                     for list in &workspaces_lists {
-                        let connector = list
-                            .display()
-                            .monitor_at_surface(
-                                &list.native().unwrap().surface().unwrap(),
-                            )
-                            .unwrap()
-                            .connector()
-                            .unwrap()
-                            .to_string();
-                        let output = workspace.output.as_ref().unwrap();
-                        if connector == *output {
+                        let list_widget_output = get_output(list);
+                        let ws_output = workspace.output.as_ref().unwrap();
+
+                        // Check if the workspace is on this output
+                        if *ws_output == list_widget_output {
                             let middle_row = make_middle_row_content_box(
                                 args.borrow().workspace_gap,
                             );
@@ -567,6 +561,15 @@ fn focus_workspace(workspace_id: u64) {
         }))
         .unwrap()
         .unwrap();
+}
+
+fn get_output(w: &impl IsA<Widget>) -> String {
+    w.display()
+        .monitor_at_surface(&w.native().unwrap().surface().unwrap())
+        .unwrap()
+        .connector()
+        .unwrap()
+        .to_string()
 }
 
 fn load_css() {
