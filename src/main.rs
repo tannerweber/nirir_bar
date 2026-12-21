@@ -12,6 +12,7 @@ use niri_ipc::{
     Action, Event, Request, Response, Window, Workspace, WorkspaceReferenceArg,
     socket,
 };
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -93,10 +94,34 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
         }
     });
 
+    // Channel for communicating with wpctl
+    let (volume_sender, volume_receiver) = bounded::<f64>(1);
+
+    // Thread for wpctl
+    gio::spawn_blocking(move || {
+        loop {
+            let child = Command::new("wpctl")
+                .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let stdout =
+                String::from_utf8(child.wait_with_output().unwrap().stdout)
+                    .unwrap()
+                    .trim()
+                    .to_string();
+            let number = stdout.split(':').collect::<Vec<&str>>()[1].trim();
+            let volume: f64 = number.parse::<f64>().unwrap();
+            volume_sender.send_blocking(volume).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+
     let monitors: Vec<Monitor> = get_monitors();
     let mut app_windows: Vec<ApplicationWindow> = Vec::new();
     let mut workspaces_list: Vec<Box> = Vec::new();
     let mut clocks: Vec<Label> = Vec::new();
+    let mut volumes: Vec<Label> = Vec::new();
 
     // Create an ApplicationWindow for each monitor
     for m in monitors {
@@ -109,8 +134,10 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
         let section_right = Box::builder().css_classes(["section"]).build();
         let list = Box::builder().css_classes(["workspace-list"]).build();
         let clock = Label::builder().css_classes(["clock"]).build();
+        let volume = Label::builder().css_classes(["clock"]).build();
 
         section_middle.append(&list);
+        section_right.append(&volume);
         section_right.append(&clock);
 
         window_content.set_start_widget(Some(&section_left));
@@ -132,6 +159,7 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
         app_windows.push(app_window);
         workspaces_list.push(list);
         clocks.push(clock);
+        volumes.push(volume);
     }
 
     // Execute time thread
@@ -143,6 +171,23 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
                 for c in &clocks {
                     let text = datetime.format(TIME_FORMAT).unwrap();
                     c.set_text(&text);
+                }
+            }
+        }
+    ));
+
+    // Execute wpctl thread
+    glib::spawn_future_local(clone!(
+        #[strong]
+        volumes,
+        async move {
+            while let Ok(volume) = volume_receiver.recv().await {
+                if VERBOSE.load(Ordering::Relaxed) {
+                    eprintln!("VOLUME RECEIVED: {volume}");
+                }
+                for v in &volumes {
+                    let text = format!("  {}%", volume * 100.0);
+                    v.set_text(&text)
                 }
             }
         }
@@ -425,8 +470,6 @@ fn make_tooltip(
     tooltip
 }
 
-/// `ApplicationWindow -> CenterBox -> Box (section)
-/// -> Box (list of workspaces) -> Box (workspace)`
 fn clear_workspaces_list(lists: &[Box]) {
     for list in lists {
         while let Some(child) = list.first_child() {
