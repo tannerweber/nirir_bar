@@ -22,6 +22,7 @@ const WORKSPACE_WIDTH: i32 = 25;
 const MIDDLE_WORKSPACE_WIDTH: i32 = 25;
 const TEMP_WORK_NAME: &str = "NIRIR_TEMP_WORKSPACE";
 const TIME_FORMAT: &str = "%l:%M %p - %A %b %d";
+const BAR_ITEM_SPACING: i32 = 5;
 
 static VERBOSE: AtomicBool = AtomicBool::new(false);
 
@@ -129,20 +130,29 @@ fn build_ui(app: &Application) -> Result<(), std::io::Error> {
             .orientation(Orientation::Horizontal)
             .css_classes(["main-window"])
             .build();
-        let section_left = Box::builder().css_classes(["section"]).build();
-        let section_middle = Box::builder().css_classes(["section"]).build();
-        let section_right = Box::builder().css_classes(["section"]).build();
+        let section_start = Box::builder()
+            .css_classes(["section"])
+            .spacing(BAR_ITEM_SPACING)
+            .build();
+        let section_center = Box::builder()
+            .css_classes(["section"])
+            .spacing(BAR_ITEM_SPACING)
+            .build();
+        let section_end = Box::builder()
+            .css_classes(["section"])
+            .spacing(BAR_ITEM_SPACING)
+            .build();
         let list = Box::builder().css_classes(["workspace-list"]).build();
         let clock = Label::builder().css_classes(["clock"]).build();
         let volume = Label::builder().css_classes(["clock"]).build();
 
-        section_middle.append(&list);
-        section_right.append(&volume);
-        section_right.append(&clock);
+        section_center.append(&list);
+        section_end.append(&volume);
+        section_end.append(&clock);
 
-        window_content.set_start_widget(Some(&section_left));
-        window_content.set_center_widget(Some(&section_middle));
-        window_content.set_end_widget(Some(&section_right));
+        window_content.set_start_widget(Some(&section_start));
+        window_content.set_center_widget(Some(&section_center));
+        window_content.set_end_widget(Some(&section_end));
 
         let app_window = ApplicationWindow::new(app);
         app_window.init_layer_shell();
