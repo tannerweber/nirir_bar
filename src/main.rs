@@ -12,24 +12,20 @@ use niri_ipc::{
     Action, Event, Request, Response, Window, Workspace, WorkspaceReferenceArg,
     socket,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::cell::RefCell;
 
 const APP_ID: &str = "com.github.tannerweber.nirir_bar";
 const TITLE: &str = "Nirir Bar";
 const WORKSPACE_HEIGHT: i32 = 25;
-const MIDDLE_WORKSPACE_HEIGHT: i32 = 25;
+const DEFAULT_WORKSPACE_GAP: i32 = 25;
 const TEMP_WORK_NAME: &str = "NIRIR_TEMP_WORKSPACE";
 const BAR_ITEM_SPACING: i32 = 5;
 
-static VERBOSE: AtomicBool = AtomicBool::new(false);
-
 fn main() -> glib::ExitCode {
     let args = Args::parse();
-    VERBOSE.store(args.verbose, Ordering::Relaxed);
-
     let app = Application::builder().application_id(APP_ID).build();
     app.connect_startup(|_| load_css());
-    app.connect_activate(move |app| build_ui(app, &args));
+    app.connect_activate(move |app| build_ui(app, args.clone()));
     app.run_with_args(&Vec::<String>::new())
 }
 
@@ -38,7 +34,8 @@ struct AppState {
     niri_state: NiriState,
 }
 
-fn build_ui(app: &Application, args: &Args) {
+fn build_ui(app: &Application, args: Args) {
+    let args = RefCell::new(args);
     let mut app_state = AppState::default();
     let theme = IconTheme::for_display(&Display::default().unwrap());
 
@@ -118,7 +115,7 @@ fn build_ui(app: &Application, args: &Args) {
         app_window.set_monitor(Some(&m));
         app_window.set_anchor(Edge::Left, true);
         app_window.set_default_size(0, m.geometry().height());
-        app_window.set_margin_bottom(args.margin_vertical);
+        app_window.set_margin_bottom(args.borrow().margin_vertical);
         app_window.set_title(Some(TITLE));
         app_window.set_child(Some(&window_content));
         app_window.set_focusable(true);
@@ -132,9 +129,11 @@ fn build_ui(app: &Application, args: &Args) {
     glib::spawn_future_local(clone!(
         #[strong]
         workspaces_list,
+        #[strong]
+        args,
         async move {
             while let Ok(msg) = receiver.recv().await {
-                if VERBOSE.load(Ordering::Relaxed) {
+                if args.borrow().verbose {
                     eprintln!("MESSAGE RECEIVED: {msg:?}");
                 }
 
@@ -248,7 +247,9 @@ fn build_ui(app: &Application, args: &Args) {
                             .to_string();
                         let output = workspace.output.as_ref().unwrap();
                         if connector == *output {
-                            let middle_row = make_middle_row_content_box();
+                            let middle_row = make_middle_row_content_box(
+                                args.borrow().workspace_gap,
+                            );
                             let middle_row_drop_target = DropTarget::new(
                                 u64::static_type(),
                                 DragAction::MOVE,
@@ -423,11 +424,11 @@ fn make_workspace_content_box(focused: bool) -> Box {
         .build()
 }
 
-fn make_middle_row_content_box() -> Box {
+fn make_middle_row_content_box(height: i32) -> Box {
     Box::builder()
         .spacing(0)
         .css_classes(["middle-row"])
-        .height_request(MIDDLE_WORKSPACE_HEIGHT)
+        .height_request(height)
         .build()
 }
 
@@ -599,13 +600,19 @@ enum Message {
     NiriState(NiriState),
 }
 
-#[derive(Parser, Debug)]
+#[derive(Parser, Debug, Clone)]
 #[command(version, about, long_about = None)]
 pub struct Args {
     /// Print verbose output
     #[arg(short, long)]
     pub verbose: bool,
-    /// Vertical margin, adjust if there are other surfaces on the top layer
+
+    /// Change the margin if there are other surfaces on the top layer
     #[arg(long, default_value_t = 0)]
     pub margin_vertical: i32,
+
+    /// Vertical distance between workspaces,
+    /// make larger for easier drag & drop or to emphasize workspace grouping
+    #[arg(long, default_value_t = DEFAULT_WORKSPACE_GAP)]
+    pub workspace_gap: i32,
 }
