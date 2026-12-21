@@ -74,7 +74,7 @@ fn build_ui(app: &Application, args: Args) {
     // Store references to widgets
     let monitors: Vec<Monitor> = get_monitors();
     let mut app_windows: Vec<ApplicationWindow> = Vec::new();
-    let mut workspaces_list: Vec<Box> = Vec::new();
+    let mut workspaces_lists: Vec<Box> = Vec::new();
 
     // Create an ApplicationWindow for each monitor
     for m in monitors {
@@ -121,13 +121,13 @@ fn build_ui(app: &Application, args: Args) {
         app_window.set_focusable(true);
 
         app_windows.push(app_window);
-        workspaces_list.push(list);
+        workspaces_lists.push(list);
     }
 
     // Execute niri messages thread
     glib::spawn_future_local(clone!(
         #[strong]
-        workspaces_list,
+        workspaces_lists,
         #[strong]
         args,
         async move {
@@ -146,13 +146,13 @@ fn build_ui(app: &Application, args: Args) {
                     }
                 }
 
-                clear_workspaces_list(&workspaces_list);
+                clear_workspaces_list(&workspaces_lists);
 
+                // Create all widgets for the workspaces list
                 for workspace in &app_state.niri_state.workspaces {
                     let workspace_id = workspace.id;
                     let workspace_idx = workspace.idx;
                     let workspace_output = workspace.output.as_ref().unwrap();
-
                     let row_content =
                         make_workspace_content_box(workspace.is_focused);
                     let gesture = GestureClick::new();
@@ -233,8 +233,9 @@ fn build_ui(app: &Application, args: Args) {
                             row_content.append(&button);
                         }
                     }
+
                     // Append the workspace row to the correct list
-                    for list in &workspaces_list {
+                    for list in &workspaces_lists {
                         let connector = list
                             .display()
                             .monitor_at_surface(
