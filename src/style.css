@@ -65,6 +65,18 @@
   padding: 2px;
 }
 
+button.app-launcher-button {
+  background-color: transparent;
+  border-radius: 10px;
+  background-image: none;
+}
+
+button.app-launcher-button:active {
+  background-color: var(--selected-app-bg-color);
+  border-radius: 10px;
+  background-image: none;
+}
+
 box > box {
   margin: 0;
   padding: 0;

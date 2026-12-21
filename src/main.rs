@@ -13,6 +13,7 @@ use niri_ipc::{
     socket,
 };
 use std::cell::RefCell;
+use std::process::Command;
 
 const APP_ID: &str = "com.github.tannerweber.nirir_bar";
 const TITLE: &str = "Nirir Bar";
@@ -101,8 +102,25 @@ fn build_ui(app: &Application, args: Args) {
             .css_classes(["workspace-list"])
             .orientation(Orientation::Vertical)
             .build();
+        let add_button = Button::builder()
+            .css_classes(["app-launcher-button"])
+            .child(
+                &Image::builder()
+                    .icon_name("feather-plus-symbolic")
+                    .icon_size(gtk::IconSize::Large)
+                    .tooltip_text("Launch App")
+                    .build(),
+            )
+            .build();
 
         section_center.append(&list);
+
+        if let Some(command) = args.borrow().app_launcher_command.clone() {
+            add_button.connect_clicked(move |_| {
+                spawn_app_launcher(&command);
+            });
+            section_center.append(&add_button);
+        }
 
         window_content.set_start_widget(Some(&section_start));
         window_content.set_center_widget(Some(&section_center));
@@ -572,6 +590,10 @@ fn get_output(w: &impl IsA<Widget>) -> String {
         .to_string()
 }
 
+fn spawn_app_launcher(command: &str) {
+    let _ = Command::new("sh").args(["-c", command]).spawn();
+}
+
 fn load_css() {
     // Load the CSS file and add it to the provider
     let provider = CssProvider::new();
@@ -618,4 +640,9 @@ pub struct Args {
     /// make larger for easier drag & drop or to emphasize workspace grouping
     #[arg(long, default_value_t = DEFAULT_WORKSPACE_GAP)]
     pub workspace_gap: i32,
+
+    /// The command that will be run with `sh` when the app launcher button
+    /// is pressed
+    #[arg(long)]
+    pub app_launcher_command: Option<String>,
 }
