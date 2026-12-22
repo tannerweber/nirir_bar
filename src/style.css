@@ -105,6 +105,38 @@ button.app-launcher-button:active {
   color: var(--app-launcher-button-color);
 }
 
+button.home-button-unfocused {
+  background-color: transparent;
+  border-radius: var(--border-radius);
+  background-image: none;
+  border: none;
+  margin: 0px;
+  margin-bottom: 25px;
+  padding: 2px;
+}
+
+button.home-button-focused {
+  background-color: var(--app-bg-color-focused);
+  border-radius: var(--border-radius);
+  background-image: none;
+  border: none;
+  margin: 0px;
+  margin-bottom: 25px;
+  padding: 2px;
+}
+
+button.home-button-unfocused:hover {
+  background-color: var(--app-bg-color-hover);
+}
+
+button.home-button-unfocused:active {
+  background-color: var(--app-bg-color-focused);
+}
+
+.home-button-icon {
+  color: var(--home-button-color);
+}
+
 box.wrapper {
   margin: 0px;
   padding: 0px;

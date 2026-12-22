@@ -22,6 +22,7 @@ const TITLE: &str = "Nirir Bar";
 const WORKSPACE_HEIGHT: i32 = 25;
 const DEFAULT_WORKSPACE_GAP: i32 = 25;
 const DEFAULT_APP_LAUNCHER_BUTTON_COLOR: &str = "bbbbdd";
+const DEFAULT_HOME_BUTTON_COLOR: &str = DEFAULT_APP_LAUNCHER_BUTTON_COLOR;
 const DEFAULT_PRIMARY_BG_COLOR: &str = "181815";
 const TEMP_WORK_NAME: &str = "NIRIR_TEMP_WORKSPACE";
 const BAR_ITEM_SPACING: i32 = 5;
@@ -138,6 +139,27 @@ fn build_ui(app: &Application, args: Args) {
                 unparent_popovers(&popovers);
                 clear_workspaces_list(&workspaces_lists);
 
+                // Create a home button for each list
+                for list in &workspaces_lists {
+                    if !args.borrow().no_home_button {
+                        let output = get_output(list);
+                        let active = app_state
+                            .niri_state
+                            .is_last_workspace_active(&output);
+                        let home_button = make_home_button(active);
+                        home_button.connect_clicked(move |_| {
+                            let id = get_last_workspace_id(&output);
+                            focus_workspace(id);
+                        });
+                        let wrapper = Box::builder()
+                            .css_classes(["wrapper"])
+                            .halign(Align::Center)
+                            .build();
+                        wrapper.append(&home_button);
+                        list.append(&wrapper);
+                    }
+                }
+
                 // Create all widgets for the workspaces list
                 for workspace in &app_state.niri_state.workspaces {
                     let workspace_id = workspace.id;
@@ -171,7 +193,7 @@ fn build_ui(app: &Application, args: Args) {
                     });
                     row_content.add_controller(row_drop_target);
 
-                    // Make the button and icon for the window
+                    // Make the widget for the windows on this workspace
                     for window in &app_state.niri_state.windows {
                         let window_procid = window.pid.unwrap();
                         if let Some(id) = window.workspace_id
@@ -403,6 +425,16 @@ impl NiriState {
             w.layout.pos_in_scrolling_layout.unwrap_or((1, 1)).0
         });
     }
+
+    fn is_last_workspace_active(&self, output: &str) -> bool {
+        let id = get_last_workspace_id(output);
+        for w in &self.workspaces {
+            if w.id == id {
+                return w.is_active;
+            }
+        }
+        false
+    }
 }
 
 fn niri_event_sender(sender: Sender<Message>) {
@@ -510,11 +542,30 @@ fn make_app_icon_button(workspace: &Workspace, window: &Window) -> Button {
 
 fn make_quit_button() -> Button {
     let label = Label::new(Some("Quit"));
-    let wrapper = Box::new(gtk::Orientation::Horizontal, 0);
+    let wrapper = Box::builder().build();
     wrapper.append(&label);
     Button::builder()
         .css_classes(["quit-button"])
         .child(&wrapper)
+        .build()
+}
+
+fn make_home_button(focused: bool) -> Button {
+    let css_class = if focused {
+        "home-button-focused"
+    } else {
+        "home-button-unfocused"
+    };
+    Button::builder()
+        .css_classes([css_class])
+        .child(
+            &Image::builder()
+                .icon_name("go-home-symbolic")
+                .css_classes(["home-button-icon"])
+                .icon_size(gtk::IconSize::Large)
+                .tooltip_text("Go Home")
+                .build(),
+        )
         .build()
 }
 
@@ -660,6 +711,7 @@ fn spawn_app_launcher(command: &str) {
 fn load_css(args: Args) {
     let app_launcher_button_color = args.app_launcher_button_color;
     let primary_bg_color = args.primary_bg_color;
+    let home_button_color = args.home_button_color;
 
     let provider = CssProvider::new();
     provider.load_from_string(&format!(
@@ -680,6 +732,7 @@ fn load_css(args: Args) {
            --menu-item-color-active: #505060;
 
            --app-launcher-button-color: #{app_launcher_button_color};
+           --home-button-color: #{home_button_color};
 
            --border-radius: 6px;
         }}\n{}",
@@ -733,6 +786,10 @@ pub struct Args {
     #[arg(long)]
     pub app_launcher_command: Option<String>,
 
+    /// Disable the home button
+    #[arg(long)]
+    pub no_home_button: bool,
+
     /// The hex color of the button to spawn the app launcher
     #[arg(long,
         default_value_t = DEFAULT_APP_LAUNCHER_BUTTON_COLOR.to_string(),
@@ -746,6 +803,13 @@ pub struct Args {
         value_parser = hex_color_string,
     )]
     pub primary_bg_color: String,
+
+    /// The hex color of the home button
+    #[arg(long,
+        default_value_t = DEFAULT_HOME_BUTTON_COLOR.to_string(),
+        value_parser = hex_color_string,
+    )]
+    pub home_button_color: String,
 }
 
 fn hex_color_string(s: &str) -> Result<String, String> {
