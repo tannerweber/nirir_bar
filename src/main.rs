@@ -38,7 +38,7 @@ fn main() -> glib::ExitCode {
 
 #[derive(Debug, Clone, Default)]
 struct AppState {
-    niri_state: NiriState,
+    niri: NiriState,
 }
 
 fn build_ui(app: &Application, args: Args) {
@@ -129,10 +129,10 @@ fn build_ui(app: &Application, args: Args) {
                 // Update app_state
                 match msg {
                     Message::Event(event) => {
-                        app_state.niri_state.apply_event(event);
+                        app_state.niri.apply_event(event);
                     }
                     Message::NiriState(niri_state) => {
-                        app_state.niri_state = niri_state;
+                        app_state.niri = niri_state;
                     }
                 }
 
@@ -143,9 +143,8 @@ fn build_ui(app: &Application, args: Args) {
                 for list in &workspaces_lists {
                     if !args.borrow().no_home_button {
                         let output = get_output(list);
-                        let active = app_state
-                            .niri_state
-                            .is_last_workspace_active(&output);
+                        let active =
+                            app_state.niri.is_last_workspace_active(&output);
                         let home_button = make_home_button(active);
                         home_button.connect_clicked(move |_| {
                             let id = get_last_workspace_id(&output);
@@ -161,7 +160,7 @@ fn build_ui(app: &Application, args: Args) {
                 }
 
                 // Create all widgets for the workspaces list
-                for workspace in &app_state.niri_state.workspaces {
+                for workspace in &app_state.niri.workspaces {
                     let workspace_id = workspace.id;
                     let workspace_idx = workspace.idx;
                     let workspace_output = workspace.output.as_ref().unwrap();
@@ -194,7 +193,7 @@ fn build_ui(app: &Application, args: Args) {
                     row_content.add_controller(row_drop_target);
 
                     // Make the widget for the windows on this workspace
-                    for window in &app_state.niri_state.windows {
+                    for window in &app_state.niri.windows {
                         let window_procid = window.pid.unwrap();
                         if let Some(id) = window.workspace_id
                             && id == workspace_id
