@@ -1,11 +1,13 @@
 use async_channel::bounded;
 use clap::Parser;
 use glib::clone;
-use gtk::gdk::{ContentProvider, Display, DragAction, Monitor, prelude::*};
+use gtk::gdk::{
+    self, ContentProvider, Display, DragAction, Monitor, prelude::*,
+};
 use gtk::{
     Application, ApplicationWindow, Box, Button, CenterBox, CssProvider,
     DragSource, DropTarget, GestureClick, IconLookupFlags, IconTheme, Image,
-    Orientation, TextDirection, Widget, gio, glib, prelude::*,
+    Label, Orientation, Popover, TextDirection, Widget, gio, glib, prelude::*,
 };
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use niri_ipc::{
@@ -149,6 +151,7 @@ fn build_ui(app: &Application, args: Args) {
         #[strong]
         args,
         async move {
+            let mut popovers: Vec<Popover> = Vec::new();
             while let Ok(msg) = receiver.recv().await {
                 if args.borrow().verbose {
                     eprintln!("MESSAGE RECEIVED: {msg:?}");
@@ -164,6 +167,7 @@ fn build_ui(app: &Application, args: Args) {
                     }
                 }
 
+                unparent_popovers(&popovers);
                 clear_workspaces_list(&workspaces_lists);
 
                 // Create all widgets for the workspaces list
@@ -201,9 +205,11 @@ fn build_ui(app: &Application, args: Args) {
 
                     // Make the button and icon for the window
                     for window in &app_state.niri_state.windows {
+                        let window_procid = window.pid.unwrap();
                         if let Some(id) = window.workspace_id
                             && id == workspace_id
                         {
+                            // Focus window on click
                             let button =
                                 make_app_icon_button(workspace, window);
                             let window_id = window.id;
@@ -215,6 +221,7 @@ fn build_ui(app: &Application, args: Args) {
                                 }
                             ));
 
+                            // Drag app icons
                             let drag_source = DragSource::builder()
                                 .actions(DragAction::MOVE)
                                 .button(0)
@@ -236,6 +243,7 @@ fn build_ui(app: &Application, args: Args) {
                             );
                             button.add_controller(drag_source);
 
+                            // Move app icons to a new workspace
                             let drop_target = DropTarget::new(
                                 u64::static_type(),
                                 DragAction::MOVE,
@@ -247,6 +255,31 @@ fn build_ui(app: &Application, args: Args) {
                                 })
                             });
                             button.add_controller(drop_target);
+
+                            // Quit button popover
+                            let quit_button = make_quit_button();
+                            quit_button.connect_clicked(clone!(
+                                #[strong]
+                                window_procid,
+                                move |_| {
+                                    sigterm(window_procid).unwrap();
+                                }
+                            ));
+                            let popover = Popover::builder()
+                                .css_classes(["app-popover-menu"])
+                                .has_arrow(false)
+                                .child(&quit_button)
+                                .build();
+                            popover.set_parent(&button);
+                            popovers.push(popover.clone());
+                            let popover_gesture = GestureClick::new();
+                            popover_gesture.set_button(gdk::BUTTON_SECONDARY);
+                            popover_gesture.connect_released(clone!(
+                                move |_, _, _, _| {
+                                    popover.popup();
+                                }
+                            ));
+                            button.add_controller(popover_gesture);
 
                             row_content.append(&button);
                         }
@@ -422,6 +455,12 @@ fn clear_workspaces_list(lists: &[Box]) {
     }
 }
 
+fn unparent_popovers(popovers: &[Popover]) {
+    for p in popovers {
+        p.unparent();
+    }
+}
+
 fn make_workspace_content_box(focused: bool) -> Box {
     let css_class = if focused {
         "workspace-row-focused"
@@ -465,6 +504,16 @@ fn make_app_icon_button(workspace: &Workspace, window: &Window) -> Button {
                 .tooltip_text(tooltip)
                 .build(),
         )
+        .build()
+}
+
+fn make_quit_button() -> Button {
+    let label = Label::new(Some("Quit"));
+    let wrapper = Box::new(gtk::Orientation::Horizontal, 0);
+    wrapper.append(&label);
+    Button::builder()
+        .css_classes(["quit-button"])
+        .child(&wrapper)
         .build()
 }
 
@@ -579,6 +628,19 @@ fn focus_workspace(workspace_id: u64) {
         }))
         .unwrap()
         .unwrap();
+}
+
+fn sigterm(pid: i32) -> std::io::Result<()> {
+    let status = Command::new("kill")
+        .arg("-TERM")
+        .arg(pid.to_string())
+        .status()?;
+
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!("kill exited with {status}")))
+    }
 }
 
 fn get_output(w: &impl IsA<Widget>) -> String {

@@ -1,10 +1,19 @@
 :root {
   --primary-bg-color: #181825;
   --dark-bg-color: #11111b;
-  --selected-app-bg-color: #555577;
+
+  --app-bg-color-focused: #555577;
+  --app-bg-color-hover: #666688;
+
   --drop-hover-color: #222244;
   --drop-hover-middle-color: #444466;
+
   --focused-workspace-border-color: #aaaacc;
+
+  --menu-item-color: #303040;
+  --menu-item-color-hover: #404050;
+  --menu-item-color-active: #505060;
+
   --border-radius: 6px;
 }
 
@@ -52,17 +61,42 @@
   padding: 2px;
 }
 
-.app-button-unfocused {
+button.app-button-unfocused {
   background-image: none;
   border-radius: var(--border-radius);
   padding: 2px;
 }
 
-.app-button-focused {
-  background-color: var(--selected-app-bg-color);
+button.app-button-unfocused:hover {
+  background-color: var(--app-bg-color-hover);
+}
+
+button.app-button-focused {
+  background-color: var(--app-bg-color-focused);
   background-image: none;
   border-radius: var(--border-radius);
   padding: 2px;
+}
+
+button.quit-button {
+  font-size: 1.25rem;
+  background-color: var(--menu-item-color);
+  background-image: none;
+  border-radius: var(--border-radius);
+  padding: 4px;
+}
+
+button.quit-button:hover {
+  background-color: var(--menu-item-color-hover);
+}
+
+button.quit-button:active {
+  background-color: var(--menu-item-color-active);
+}
+
+.app-popover-menu {
+  background-color: var(--dark-bg-color);
+  border-radius: var(--border-radius);
 }
 
 button.app-launcher-button {
@@ -71,10 +105,12 @@ button.app-launcher-button {
   background-image: none;
 }
 
+button.app-launcher-button:hover {
+  background-color: var(--menu-item-color-hover);
+}
+
 button.app-launcher-button:active {
   background-color: var(--selected-app-bg-color);
-  border-radius: 10px;
-  background-image: none;
 }
 
 box > box {
