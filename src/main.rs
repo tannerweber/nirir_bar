@@ -1,4 +1,4 @@
-use async_channel::bounded;
+use async_channel::{Sender, bounded};
 use clap::Parser;
 use glib::clone;
 use gtk::gdk::{
@@ -42,37 +42,8 @@ fn build_ui(app: &Application, args: Args) {
     let mut app_state = AppState::default();
     let theme = IconTheme::for_display(&Display::default().unwrap());
 
-    // Channel for communicating with niri receiver thread
-    let (sender, receiver) = bounded::<Message>(1);
-
-    // Thread for receiving events from niri
-    gio::spawn_blocking(move || {
-        let mut niri_state = NiriState::default();
-        let mut niri_socket = socket::Socket::connect().unwrap();
-        let reply = niri_socket.send(Request::Workspaces).unwrap().unwrap();
-
-        if let Response::Workspaces(workspaces) = reply {
-            niri_state.workspaces = workspaces;
-        }
-
-        let reply = niri_socket.send(Request::Windows).unwrap().unwrap();
-
-        if let Response::Windows(windows) = reply {
-            niri_state.windows = windows;
-        }
-
-        sender
-            .send_blocking(Message::NiriState(niri_state))
-            .unwrap();
-
-        let reply = niri_socket.send(Request::EventStream).unwrap();
-        if matches!(reply, Ok(Response::Handled)) {
-            let mut read_event = niri_socket.read_events();
-            while let Ok(event) = read_event() {
-                sender.send_blocking(Message::Event(event)).unwrap();
-            }
-        }
-    });
+    let (niri_sender, niri_receiver) = bounded::<Message>(1);
+    gio::spawn_blocking(move || niri_event_sender(niri_sender));
 
     // Store references to widgets
     let monitors: Vec<Monitor> = get_monitors();
@@ -152,7 +123,7 @@ fn build_ui(app: &Application, args: Args) {
         args,
         async move {
             let mut popovers: Vec<Popover> = Vec::new();
-            while let Ok(msg) = receiver.recv().await {
+            while let Ok(msg) = niri_receiver.recv().await {
                 if args.borrow().verbose {
                     eprintln!("MESSAGE RECEIVED: {msg:?}");
                 }
@@ -429,6 +400,34 @@ impl NiriState {
         self.windows.sort_by_key(|w| {
             w.layout.pos_in_scrolling_layout.unwrap_or((1, 1)).0
         });
+    }
+}
+
+fn niri_event_sender(sender: Sender<Message>) {
+    let mut niri_state = NiriState::default();
+    let mut niri_socket = socket::Socket::connect().unwrap();
+    let reply = niri_socket.send(Request::Workspaces).unwrap().unwrap();
+
+    if let Response::Workspaces(workspaces) = reply {
+        niri_state.workspaces = workspaces;
+    }
+
+    let reply = niri_socket.send(Request::Windows).unwrap().unwrap();
+
+    if let Response::Windows(windows) = reply {
+        niri_state.windows = windows;
+    }
+
+    sender
+        .send_blocking(Message::NiriState(niri_state))
+        .unwrap();
+
+    let reply = niri_socket.send(Request::EventStream).unwrap();
+    if matches!(reply, Ok(Response::Handled)) {
+        let mut read_event = niri_socket.read_events();
+        while let Ok(event) = read_event() {
+            sender.send_blocking(Message::Event(event)).unwrap();
+        }
     }
 }
 
