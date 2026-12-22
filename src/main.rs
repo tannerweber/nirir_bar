@@ -47,7 +47,7 @@ fn build_ui(app: &Application, args: Args) {
     let theme = IconTheme::for_display(&Display::default().unwrap());
 
     let (niri_sender, niri_receiver) = bounded::<Message>(1);
-    gio::spawn_blocking(move || niri_event_sender(niri_sender));
+    gio::spawn_blocking(move || niri_event_sender(&niri_sender));
 
     // Store references to widgets
     let monitors: Vec<Monitor> = get_monitors();
@@ -69,30 +69,14 @@ fn build_ui(app: &Application, args: Args) {
             .css_classes(["workspace-list"])
             .orientation(Orientation::Vertical)
             .build();
-        let add_button_wrapper = Box::builder()
-            .css_classes(["wrapper"])
-            .halign(Align::Center)
-            .build();
-        let add_button = Button::builder()
-            .css_classes(["app-launcher-button"])
-            .child(
-                &Image::builder()
-                    .icon_name("feather-plus-symbolic")
-                    .css_classes(["app-launcher-icon"])
-                    .icon_size(gtk::IconSize::Large)
-                    .tooltip_text("Launch App")
-                    .build(),
-            )
-            .build();
-        add_button_wrapper.append(&add_button);
+        let app_launcher_button = make_app_launcher_button(
+            args.borrow().app_launcher_command.as_deref(),
+        );
 
         section_center.append(&list);
 
-        if let Some(command) = args.borrow().app_launcher_command.clone() {
-            add_button.connect_clicked(move |_| {
-                spawn_app_launcher(&command);
-            });
-            section_center.append(&add_button_wrapper);
+        if let Some(b) = app_launcher_button {
+            section_center.append(&b);
         }
 
         window_content.set_center_widget(Some(&section_center));
@@ -165,118 +149,23 @@ fn build_ui(app: &Application, args: Args) {
                     let workspace_idx = workspace.idx;
                     let workspace_is_active = workspace.is_active;
                     let workspace_output = workspace.output.as_ref().unwrap();
-                    let row_content =
-                        make_workspace_content_box(workspace_is_active);
-                    let gesture = GestureClick::new();
-                    gesture.connect_released(clone!(move |_, _, _, _| {
-                        focus_workspace(workspace_id);
-                    }));
-                    row_content.add_controller(gesture);
-                    let row_drop_target =
-                        DropTarget::new(u64::static_type(), DragAction::MOVE);
-                    row_drop_target.connect_drop(move |_, value, _, _| {
-                        value.get::<u64>().is_ok_and(|wid| {
-                            move_window_to_workspace(wid, workspace_id);
-                            true
-                        })
-                    });
-                    row_drop_target.connect_enter(move |dt, _, _| {
-                        let the_box: Box =
-                            dt.widget().unwrap().downcast().unwrap();
-                        the_box.set_css_classes(&["workspace-row-drop-hover"]);
-                        DragAction::NONE
-                    });
-                    row_drop_target.connect_leave(move |dt| {
-                        let the_box: Box =
-                            dt.widget().unwrap().downcast().unwrap();
-                        if workspace_is_active {
-                            the_box.set_css_classes(&["workspace-row-active"]);
-                        } else {
-                            the_box
-                                .set_css_classes(&["workspace-row-inactive"]);
-                        }
-                    });
-                    row_content.add_controller(row_drop_target);
+                    let workspace_box = make_workspace_content_box(
+                        workspace_is_active,
+                        workspace_id,
+                    );
 
                     // Make the widget for the windows on this workspace
                     for window in &app_state.niri.windows {
-                        let window_procid = window.pid.unwrap();
-                        if let Some(id) = window.workspace_id
-                            && id == workspace_id
+                        if let Some(ws_id) = window.workspace_id
+                            && ws_id == workspace_id
                         {
-                            // Focus window on click
-                            let button =
-                                make_app_icon_button(workspace, window);
-                            let window_id = window.id;
-                            button.connect_clicked(clone!(
-                                #[strong]
-                                window_id,
-                                move |_| {
-                                    focus_window(window_id);
-                                }
-                            ));
-
-                            // Drag app icons
-                            let drag_source = DragSource::builder()
-                                .actions(DragAction::MOVE)
-                                .button(0)
-                                .content(&ContentProvider::for_value(
-                                    &window_id.to_value(),
-                                ))
-                                .build();
-                            drag_source.set_icon(
-                                Some(&theme.lookup_icon(
-                                    window.app_id.as_deref().unwrap_or(""),
-                                    &[],
-                                    32,
-                                    32,
-                                    TextDirection::None,
-                                    IconLookupFlags::empty(),
-                                )),
-                                0,
-                                0,
+                            let app_icon_button = make_app_icon_button(
+                                workspace,
+                                window,
+                                &theme,
+                                &mut popovers,
                             );
-                            button.add_controller(drag_source);
-
-                            // Move app icons to a new workspace
-                            let drop_target = DropTarget::new(
-                                u64::static_type(),
-                                DragAction::MOVE,
-                            );
-                            drop_target.connect_drop(move |_, value, _, _| {
-                                value.get::<u64>().is_ok_and(|wid| {
-                                    move_window_to_workspace(wid, workspace_id);
-                                    true
-                                })
-                            });
-                            button.add_controller(drop_target);
-
-                            // Quit button popover
-                            let quit_button = make_quit_button();
-                            quit_button.connect_clicked(clone!(
-                                #[strong]
-                                window_procid,
-                                move |_| {
-                                    sigterm(window_procid).unwrap();
-                                }
-                            ));
-                            let popover = Popover::builder()
-                                .css_classes(["app-popover-menu"])
-                                .has_arrow(false)
-                                .child(&quit_button)
-                                .build();
-                            popover.set_parent(&button);
-                            popovers.push(popover.clone());
-                            let popover_gesture = GestureClick::new();
-                            popover_gesture.set_button(gdk::BUTTON_SECONDARY);
-                            popover_gesture.connect_released(clone!(
-                                move |_, _, _, _| {
-                                    popover.popup();
-                                }
-                            ));
-                            button.add_controller(popover_gesture);
-
-                            row_content.append(&button);
+                            workspace_box.append(&app_icon_button);
                         }
                     }
 
@@ -289,47 +178,11 @@ fn build_ui(app: &Application, args: Args) {
                         if *ws_output == list_widget_output {
                             let middle_row = make_middle_row_content_box(
                                 args.borrow().workspace_gap,
-                            );
-                            let middle_row_drop_target = DropTarget::new(
-                                u64::static_type(),
-                                DragAction::MOVE,
-                            );
-                            middle_row_drop_target.connect_drop(clone!(
-                                #[strong]
+                                workspace_idx,
                                 workspace_output,
-                                move |_, value, _, _| {
-                                    value.get::<u64>().is_ok_and(|wid| {
-                                        move_window_between_workspaces(
-                                            wid,
-                                            workspace_idx,
-                                            &workspace_output,
-                                        );
-                                        true
-                                    })
-                                },
-                            ));
-                            middle_row_drop_target.connect_enter(
-                                move |dt, _, _| {
-                                    let the_box: Box = dt
-                                        .widget()
-                                        .unwrap()
-                                        .downcast()
-                                        .unwrap();
-                                    the_box.set_css_classes(&[
-                                        "middle-row-drop-hover",
-                                    ]);
-                                    DragAction::NONE
-                                },
                             );
-                            middle_row_drop_target.connect_leave(move |dt| {
-                                let the_box: Box =
-                                    dt.widget().unwrap().downcast().unwrap();
-                                the_box.set_css_classes(&["middle-row"]);
-                            });
-
-                            middle_row.add_controller(middle_row_drop_target);
                             list.append(&middle_row);
-                            list.append(&row_content);
+                            list.append(&workspace_box);
                         }
                     }
                 }
@@ -360,7 +213,7 @@ impl NiriState {
                 for w in &mut self.workspaces {
                     w.is_focused = !focused;
                     if w.id == id {
-                        newly_activated_output = w.output.clone();
+                        newly_activated_output.clone_from(&w.output);
                         w.is_active = true;
                         w.is_focused = focused;
                     }
@@ -436,13 +289,16 @@ impl NiriState {
             w.layout.pos_in_scrolling_layout.unwrap_or((1, 1)).0
         });
 
-        let mut count: u64 = 0;
-        for w in &self.windows {
-            if w.is_focused {
-                count += 1;
+        #[cfg(debug_assertions)]
+        {
+            let mut count: u64 = 0;
+            for w in &self.windows {
+                if w.is_focused {
+                    count += 1;
+                }
             }
+            debug_assert!(count <= 1, "Niri event handling logic is incorrect");
         }
-        assert!(count <= 1, "Niri event handling logic is incorrect");
     }
 
     fn is_last_workspace_active(&self, output: &str) -> bool {
@@ -456,7 +312,7 @@ impl NiriState {
     }
 }
 
-fn niri_event_sender(sender: Sender<Message>) {
+fn niri_event_sender(sender: &Sender<Message>) {
     let mut niri_state = NiriState::default();
     let mut niri_socket = socket::Socket::connect().unwrap();
     let reply = niri_socket.send(Request::Workspaces).unwrap().unwrap();
@@ -513,29 +369,85 @@ fn unparent_popovers(popovers: &[Popover]) {
     }
 }
 
-fn make_workspace_content_box(active: bool) -> Box {
+fn make_workspace_content_box(active: bool, workspace_id: u64) -> Box {
     let css_class = if active {
         "workspace-row-active"
     } else {
         "workspace-row-inactive"
     };
-    Box::builder()
+    let content_box = Box::builder()
         .orientation(Orientation::Vertical)
         .spacing(0)
         .css_classes([css_class])
         .height_request(WORKSPACE_HEIGHT)
-        .build()
+        .build();
+    let gesture = GestureClick::new();
+    gesture.connect_released(clone!(move |_, _, _, _| {
+        focus_workspace(workspace_id);
+    }));
+    content_box.add_controller(gesture);
+    let row_drop_target = DropTarget::new(u64::static_type(), DragAction::MOVE);
+    row_drop_target.connect_drop(move |_, value, _, _| {
+        value.get::<u64>().is_ok_and(|wid| {
+            move_window_to_workspace(wid, workspace_id);
+            true
+        })
+    });
+    row_drop_target.connect_enter(move |dt, _, _| {
+        let the_box: Box = dt.widget().unwrap().downcast().unwrap();
+        the_box.set_css_classes(&["workspace-row-drop-hover"]);
+        DragAction::NONE
+    });
+    row_drop_target.connect_leave(move |dt| {
+        let the_box: Box = dt.widget().unwrap().downcast().unwrap();
+        the_box.set_css_classes(&[css_class]);
+    });
+    content_box.add_controller(row_drop_target);
+    content_box
 }
 
-fn make_middle_row_content_box(height: i32) -> Box {
-    Box::builder()
+fn make_middle_row_content_box(height: i32, idx: u8, output: &str) -> Box {
+    let output = output.to_string();
+    let middle_row = Box::builder()
         .spacing(0)
         .css_classes(["middle-row"])
         .height_request(height)
-        .build()
+        .build();
+    let middle_row_drop_target =
+        DropTarget::new(u64::static_type(), DragAction::MOVE);
+    middle_row_drop_target.connect_drop(clone!(
+        #[strong]
+        output,
+        move |_, value, _, _| {
+            value.get::<u64>().is_ok_and(|wid| {
+                move_window_between_workspaces(wid, idx, &output);
+                true
+            })
+        },
+    ));
+    middle_row_drop_target.connect_enter(move |dt, _, _| {
+        let the_box: Box = dt.widget().unwrap().downcast().unwrap();
+        the_box.set_css_classes(&["middle-row-drop-hover"]);
+        DragAction::NONE
+    });
+    middle_row_drop_target.connect_leave(move |dt| {
+        let the_box: Box = dt.widget().unwrap().downcast().unwrap();
+        the_box.set_css_classes(&["middle-row"]);
+    });
+
+    middle_row.add_controller(middle_row_drop_target);
+    middle_row
 }
 
-fn make_app_icon_button(workspace: &Workspace, window: &Window) -> Button {
+fn make_app_icon_button(
+    workspace: &Workspace,
+    window: &Window,
+    theme: &IconTheme,
+    popovers: &mut Vec<Popover>,
+) -> Button {
+    let workspace_id = workspace.id;
+    let window_id = window.id;
+    let window_procid = window.pid.unwrap();
     let tooltip = make_tooltip(
         workspace.idx,
         workspace.name.as_deref(),
@@ -547,7 +459,7 @@ fn make_app_icon_button(workspace: &Workspace, window: &Window) -> Button {
     } else {
         "app-button-unfocused"
     };
-    Button::builder()
+    let button = Button::builder()
         .css_classes([css_class])
         .child(
             &Image::builder()
@@ -556,7 +468,70 @@ fn make_app_icon_button(workspace: &Workspace, window: &Window) -> Button {
                 .tooltip_text(tooltip)
                 .build(),
         )
-        .build()
+        .build();
+
+    button.connect_clicked(clone!(
+        #[strong]
+        window_id,
+        move |_| {
+            focus_window(window_id);
+        }
+    ));
+
+    // Drag app icons
+    let drag_source = DragSource::builder()
+        .actions(DragAction::MOVE)
+        .button(0)
+        .content(&ContentProvider::for_value(&window_id.to_value()))
+        .build();
+    drag_source.set_icon(
+        Some(&theme.lookup_icon(
+            window.app_id.as_deref().unwrap_or(""),
+            &[],
+            32,
+            32,
+            TextDirection::None,
+            IconLookupFlags::empty(),
+        )),
+        0,
+        0,
+    );
+    button.add_controller(drag_source);
+
+    // Move app icons to a new workspace
+    let drop_target = DropTarget::new(u64::static_type(), DragAction::MOVE);
+    drop_target.connect_drop(move |_, value, _, _| {
+        value.get::<u64>().is_ok_and(|wid| {
+            move_window_to_workspace(wid, workspace_id);
+            true
+        })
+    });
+    button.add_controller(drop_target);
+
+    // Quit button popover
+    let quit_button = make_quit_button();
+    quit_button.connect_clicked(clone!(
+        #[strong]
+        window_procid,
+        move |_| {
+            sigterm(window_procid).unwrap();
+        }
+    ));
+    let popover = Popover::builder()
+        .css_classes(["app-popover-menu"])
+        .has_arrow(false)
+        .child(&quit_button)
+        .build();
+    popover.set_parent(&button);
+    popovers.push(popover.clone());
+    let popover_gesture = GestureClick::new();
+    popover_gesture.set_button(gdk::BUTTON_SECONDARY);
+    popover_gesture.connect_released(clone!(move |_, _, _, _| {
+        popover.popup();
+    }));
+    button.add_controller(popover_gesture);
+
+    button
 }
 
 fn make_quit_button() -> Button {
@@ -567,6 +542,36 @@ fn make_quit_button() -> Button {
         .css_classes(["quit-button"])
         .child(&wrapper)
         .build()
+}
+
+fn make_app_launcher_button(command: Option<&str>) -> Option<Box> {
+    command.map_or_else(
+        || None,
+        |c| {
+            let c = c.to_string();
+            let add_button_wrapper = Box::builder()
+                .css_classes(["wrapper"])
+                .halign(Align::Center)
+                .build();
+            let add_button = Button::builder()
+                .css_classes(["app-launcher-button"])
+                .child(
+                    &Image::builder()
+                        .icon_name("feather-plus-symbolic")
+                        .css_classes(["app-launcher-icon"])
+                        .icon_size(gtk::IconSize::Large)
+                        .tooltip_text("Launch App")
+                        .build(),
+                )
+                .build();
+            add_button_wrapper.append(&add_button);
+
+            add_button.connect_clicked(move |_| {
+                spawn_app_launcher(&c);
+            });
+            Some(add_button_wrapper)
+        },
+    )
 }
 
 fn make_home_button(focused: bool) -> Button {
