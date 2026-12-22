@@ -1,22 +1,3 @@
-:root {
-  --primary-bg-color: #181825;
-  --dark-bg-color: #11111b;
-
-  --app-bg-color-focused: #555577;
-  --app-bg-color-hover: #666688;
-
-  --drop-hover-color: #222244;
-  --drop-hover-middle-color: #444466;
-
-  --focused-workspace-border-color: #aaaacc;
-
-  --menu-item-color: #303040;
-  --menu-item-color-hover: #404050;
-  --menu-item-color-active: #505060;
-
-  --border-radius: 6px;
-}
-
 .workspace-row-focused {
   background-color: transparent;
   border: 1px solid var(--focused-workspace-border-color);
@@ -118,6 +99,10 @@ button.app-launcher-button:hover {
 
 button.app-launcher-button:active {
   background-color: var(--app-bg-color-focused);
+}
+
+.app-launcher-icon {
+  color: var(--app-launcher-button-color);
 }
 
 box.wrapper {

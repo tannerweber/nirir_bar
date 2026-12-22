@@ -21,13 +21,16 @@ const APP_ID: &str = "com.github.tannerweber.nirir_bar";
 const TITLE: &str = "Nirir Bar";
 const WORKSPACE_HEIGHT: i32 = 25;
 const DEFAULT_WORKSPACE_GAP: i32 = 25;
+const DEFAULT_APP_LAUNCHER_BUTTON_COLOR: &str = "bbbbdd";
+const DEFAULT_PRIMARY_BG_COLOR: &str = "181815";
 const TEMP_WORK_NAME: &str = "NIRIR_TEMP_WORKSPACE";
 const BAR_ITEM_SPACING: i32 = 5;
 
 fn main() -> glib::ExitCode {
     let args = Args::parse();
+    let args_copy = args.clone();
     let app = Application::builder().application_id(APP_ID).build();
-    app.connect_startup(|_| load_css());
+    app.connect_startup(move |_| load_css(args_copy.clone()));
     app.connect_activate(move |app| build_ui(app, args.clone()));
     app.run_with_args(&Vec::<String>::new())
 }
@@ -74,6 +77,7 @@ fn build_ui(app: &Application, args: Args) {
             .child(
                 &Image::builder()
                     .icon_name("feather-plus-symbolic")
+                    .css_classes(["app-launcher-icon"])
                     .icon_size(gtk::IconSize::Large)
                     .tooltip_text("Launch App")
                     .build(),
@@ -653,10 +657,34 @@ fn spawn_app_launcher(command: &str) {
     let _ = Command::new("sh").args(["-c", command]).spawn();
 }
 
-fn load_css() {
-    // Load the CSS file and add it to the provider
+fn load_css(args: Args) {
+    let app_launcher_button_color = args.app_launcher_button_color;
+    let primary_bg_color = args.primary_bg_color;
+
     let provider = CssProvider::new();
-    provider.load_from_string(include_str!("style.css"));
+    provider.load_from_string(&format!(
+        ":root {{
+           --primary-bg-color: #{primary_bg_color};
+           --dark-bg-color: #11111b;
+
+           --app-bg-color-focused: #555577;
+           --app-bg-color-hover: #666688;
+
+           --drop-hover-color: #222244;
+           --drop-hover-middle-color: #444466;
+
+           --focused-workspace-border-color: #aaaacc;
+
+           --menu-item-color: #303040;
+           --menu-item-color-hover: #404050;
+           --menu-item-color-active: #505060;
+
+           --app-launcher-button-color: #{app_launcher_button_color};
+
+           --border-radius: 6px;
+        }}\n{}",
+        include_str!("style.css")
+    ));
 
     // Add the provider to the default screen
     gtk::style_context_add_provider_for_display(
@@ -704,4 +732,35 @@ pub struct Args {
     /// is pressed
     #[arg(long)]
     pub app_launcher_command: Option<String>,
+
+    /// The hex color of the button to spawn the app launcher
+    #[arg(long,
+        default_value_t = DEFAULT_APP_LAUNCHER_BUTTON_COLOR.to_string(),
+        value_parser = hex_color_string,
+    )]
+    pub app_launcher_button_color: String,
+
+    /// The hex color of the bar background
+    #[arg(long,
+        default_value_t = DEFAULT_PRIMARY_BG_COLOR.to_string(),
+        value_parser = hex_color_string,
+    )]
+    pub primary_bg_color: String,
+}
+
+fn hex_color_string(s: &str) -> Result<String, String> {
+    if s.chars().count() != 6 && s.chars().count() != 3 {
+        return Err(format!("Hex value `{s}` length should be 6 or 3 digits"));
+    }
+    if !s.is_ascii() {
+        return Err(format!("Hex value `{s}` contains invalid characters"));
+    }
+    for c in s.chars() {
+        if !c.is_ascii_hexdigit() {
+            return Err(format!(
+                "Hex value `{s}` characters are not hex digits"
+            ));
+        }
+    }
+    Ok(s.to_string())
 }
