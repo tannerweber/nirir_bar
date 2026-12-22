@@ -370,6 +370,11 @@ impl NiriState {
                     }
                 }
                 if opened {
+                    for w in &mut self.windows {
+                        w.is_focused = false;
+                    }
+                }
+                if opened {
                     self.windows.push(window);
                 }
             }
