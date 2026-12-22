@@ -163,9 +163,10 @@ fn build_ui(app: &Application, args: Args) {
                 for workspace in &app_state.niri.workspaces {
                     let workspace_id = workspace.id;
                     let workspace_idx = workspace.idx;
+                    let workspace_is_active = workspace.is_active;
                     let workspace_output = workspace.output.as_ref().unwrap();
                     let row_content =
-                        make_workspace_content_box(workspace.is_focused);
+                        make_workspace_content_box(workspace_is_active);
                     let gesture = GestureClick::new();
                     gesture.connect_released(clone!(move |_, _, _, _| {
                         focus_workspace(workspace_id);
@@ -188,7 +189,12 @@ fn build_ui(app: &Application, args: Args) {
                     row_drop_target.connect_leave(move |dt| {
                         let the_box: Box =
                             dt.widget().unwrap().downcast().unwrap();
-                        the_box.set_css_classes(&["workspace-row-unfocused"]);
+                        if workspace_is_active {
+                            the_box.set_css_classes(&["workspace-row-active"]);
+                        } else {
+                            the_box
+                                .set_css_classes(&["workspace-row-inactive"]);
+                        }
                     });
                     row_content.add_controller(row_drop_target);
 
@@ -350,18 +356,20 @@ impl NiriState {
                 self.workspaces = workspaces;
             }
             E::WorkspaceActivated { id, focused } => {
+                let mut newly_activated_output = None;
                 for w in &mut self.workspaces {
-                    if w.is_active {
-                        w.is_active = false;
-                        if focused {
-                            w.is_focused = false;
-                        }
-                    }
-                }
-                for w in &mut self.workspaces {
+                    w.is_focused = !focused;
                     if w.id == id {
+                        newly_activated_output = w.output.clone();
                         w.is_active = true;
                         w.is_focused = focused;
+                    }
+                }
+                if let Some(output) = newly_activated_output {
+                    for w in &mut self.workspaces {
+                        if *w.output.as_ref().unwrap() == output && w.id != id {
+                            w.is_active = false;
+                        }
                     }
                 }
             }
@@ -372,6 +380,7 @@ impl NiriState {
                 for w in &mut self.workspaces {
                     if w.id == workspace_id {
                         w.active_window_id = active_window_id;
+                        break;
                     }
                 }
             }
@@ -405,13 +414,16 @@ impl NiriState {
                 }
                 self.windows.swap_remove(index);
             }
-            E::WindowFocusChanged {
-                id: Some(window_id),
-            } => {
+            E::WindowFocusChanged { id: window_id } => {
                 for w in &mut self.windows {
                     w.is_focused = false;
-                    if w.id == window_id {
-                        w.is_focused = true;
+                }
+                if let Some(window_id) = window_id {
+                    for w in &mut self.windows {
+                        if w.id == window_id {
+                            w.is_focused = true;
+                            break;
+                        }
                     }
                 }
             }
@@ -423,6 +435,14 @@ impl NiriState {
         self.windows.sort_by_key(|w| {
             w.layout.pos_in_scrolling_layout.unwrap_or((1, 1)).0
         });
+
+        let mut count: u64 = 0;
+        for w in &self.windows {
+            if w.is_focused {
+                count += 1;
+            }
+        }
+        assert!(count <= 1, "Niri event handling logic is incorrect");
     }
 
     fn is_last_workspace_active(&self, output: &str) -> bool {
@@ -493,11 +513,11 @@ fn unparent_popovers(popovers: &[Popover]) {
     }
 }
 
-fn make_workspace_content_box(focused: bool) -> Box {
-    let css_class = if focused {
-        "workspace-row-focused"
+fn make_workspace_content_box(active: bool) -> Box {
+    let css_class = if active {
+        "workspace-row-active"
     } else {
-        "workspace-row-unfocused"
+        "workspace-row-inactive"
     };
     Box::builder()
         .orientation(Orientation::Vertical)

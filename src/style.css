@@ -1,11 +1,11 @@
-.workspace-row-focused {
+.workspace-row-active {
   background-color: transparent;
   border: 1px solid var(--focused-workspace-border-color);
   border-radius: var(--border-radius);
   padding: 2px;
 }
 
-.workspace-row-unfocused {
+.workspace-row-inactive {
   background-color: transparent;
   border: 1px solid transparent;
   border-radius: var(--border-radius);
