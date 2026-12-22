@@ -33,7 +33,9 @@
 
 .workspace-row-drop-hover {
   background-color: var(--drop-hover-color);
+  border: 1px solid transparent;
   border-radius: var(--border-radius);
+  padding: 2px;
 }
 
 .middle-row {
@@ -65,6 +67,7 @@ button.app-button-unfocused {
   background-image: none;
   border-radius: var(--border-radius);
   padding: 2px;
+  border: none;
 }
 
 button.app-button-unfocused:hover {
@@ -76,6 +79,7 @@ button.app-button-focused {
   background-image: none;
   border-radius: var(--border-radius);
   padding: 2px;
+  border: none;
 }
 
 button.quit-button {
@@ -103,6 +107,7 @@ button.app-launcher-button {
   background-color: transparent;
   border-radius: 10px;
   background-image: none;
+  border: none;
 }
 
 button.app-launcher-button:hover {
