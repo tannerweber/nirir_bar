@@ -105,17 +105,24 @@ button.quit-button:active {
 
 button.app-launcher-button {
   background-color: transparent;
-  border-radius: 10px;
+  border-radius: var(--border-radius);
   background-image: none;
   border: none;
+  margin: 0px;
+  padding: 2px;
 }
 
 button.app-launcher-button:hover {
-  background-color: var(--menu-item-color-hover);
+  background-color: var(--app-bg-color-hover);
 }
 
 button.app-launcher-button:active {
-  background-color: var(--selected-app-bg-color);
+  background-color: var(--app-bg-color-focused);
+}
+
+box.wrapper {
+  margin: 0px;
+  padding: 0px;
 }
 
 box > box {

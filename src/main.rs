@@ -5,7 +5,7 @@ use gtk::gdk::{
     self, ContentProvider, Display, DragAction, Monitor, prelude::*,
 };
 use gtk::{
-    Application, ApplicationWindow, Box, Button, CenterBox, CssProvider,
+    Align, Application, ApplicationWindow, Box, Button, CenterBox, CssProvider,
     DragSource, DropTarget, GestureClick, IconLookupFlags, IconTheme, Image,
     Label, Orientation, Popover, TextDirection, Widget, gio, glib, prelude::*,
 };
@@ -56,17 +56,7 @@ fn build_ui(app: &Application, args: Args) {
             .orientation(Orientation::Vertical)
             .css_classes(["main-window"])
             .build();
-        let section_start = Box::builder()
-            .css_classes(["section"])
-            .orientation(Orientation::Vertical)
-            .spacing(BAR_ITEM_SPACING)
-            .build();
         let section_center = Box::builder()
-            .css_classes(["section"])
-            .orientation(Orientation::Vertical)
-            .spacing(BAR_ITEM_SPACING)
-            .build();
-        let section_end = Box::builder()
             .css_classes(["section"])
             .orientation(Orientation::Vertical)
             .spacing(BAR_ITEM_SPACING)
@@ -74,6 +64,10 @@ fn build_ui(app: &Application, args: Args) {
         let list = Box::builder()
             .css_classes(["workspace-list"])
             .orientation(Orientation::Vertical)
+            .build();
+        let add_button_wrapper = Box::builder()
+            .css_classes(["wrapper"])
+            .halign(Align::Center)
             .build();
         let add_button = Button::builder()
             .css_classes(["app-launcher-button"])
@@ -85,6 +79,7 @@ fn build_ui(app: &Application, args: Args) {
                     .build(),
             )
             .build();
+        add_button_wrapper.append(&add_button);
 
         section_center.append(&list);
 
@@ -92,12 +87,10 @@ fn build_ui(app: &Application, args: Args) {
             add_button.connect_clicked(move |_| {
                 spawn_app_launcher(&command);
             });
-            section_center.append(&add_button);
+            section_center.append(&add_button_wrapper);
         }
 
-        window_content.set_start_widget(Some(&section_start));
         window_content.set_center_widget(Some(&section_center));
-        window_content.set_end_widget(Some(&section_end));
 
         let app_window = ApplicationWindow::new(app);
         app_window.init_layer_shell();
