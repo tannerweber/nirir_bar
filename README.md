@@ -1,22 +1,64 @@
 # Nirir Bar
 
-A status bar for viewing and manipulating workspaces and their apps for Niri.
+A status bar for [Niri](https://github.com/niri-wm/niri) that allows
+manipulation of windows and workspaces by dragging and clicking.
+The status bar makes it easy to view which windows are open
+on which workspaces and provides the ability to reorganize them, including
+moving an app in-between existing workspaces.
 
 ![Screenshot](screenshot.png)
 
 _Screenshot of program running_
 
+## Features
+
+* Displays icons for all open windows
+* Click on an icon to focus that window
+* Drag and drop an icon to move that window to the specified workspace
+* Drag and drop an icon to move that window between two existing workspaces
+  (creating a new workspace in-between)
+* Configurable app launcher spawn button (specify the launcher)
+
 ## Requirements
+
+The bar only works with [Niri](https://github.com/niri-wm/niri) as the
+compositor.
 
 ### Dependencies
 
 * `gtk4`
 * `gtk4-layer-shell`
 
-## Run
+## Build and Run
+
+```sh
+cargo build
+```
 
 ```sh
 cargo run
+```
+
+## Usage
+
+Run with default settings.
+
+```sh
+nirir_bar
+```
+
+Run with some settings changed.
+
+```sh
+nirir_bar --margin-vertical 25 \
+          --workspace-gap 20 \
+          --app-launcher-command 'rofi -show drun'
+```
+
+Spawn at startup from the Niri configuration file.
+
+```kdl
+spawn-at-startup "nirir_bar" "--app-launcher-command" "rofi -show drun"
 ```
 
 ## License
