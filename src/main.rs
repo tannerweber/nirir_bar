@@ -6,7 +6,6 @@ mod widget_makers;
 use async_channel::bounded;
 use clap::Parser;
 use error::{Error, Result};
-use glib::clone;
 use gtk::gdk::{Display, Monitor, prelude::*};
 use gtk::{
     Application, ApplicationWindow, Box, CenterBox, CssProvider, IconTheme,
@@ -14,7 +13,6 @@ use gtk::{
 };
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use niri_util::{Message, NiriState, niri_event_sender};
-use std::cell::RefCell;
 use widget_makers::{
     make_app_icon_button, make_app_launcher_button, make_home_button,
     make_middle_row_content_box, make_workspace_content_box,
@@ -29,13 +27,13 @@ fn main() -> glib::ExitCode {
     let args_copy = args.clone();
     let app = Application::builder().application_id(APP_ID).build();
     app.connect_startup(move |_| {
-        if let Err(err) = load_css(args_copy.clone()) {
+        if let Err(err) = load_css(&args_copy) {
             eprintln!("{err}");
             std::process::exit(1);
         }
     });
     app.connect_activate(move |app| {
-        if let Err(err) = build_ui(app, args.clone()) {
+        if let Err(err) = build_ui(app, &args) {
             eprintln!("{err}");
             std::process::exit(1);
         }
@@ -49,8 +47,8 @@ struct AppState {
 }
 
 #[allow(clippy::too_many_lines)]
-fn build_ui(app: &Application, args: cli::Args) -> Result<()> {
-    let args = RefCell::new(args);
+fn build_ui(app: &Application, args: &cli::Args) -> Result<()> {
+    let args = args.clone();
     let mut app_state = AppState::default();
     let display = Display::default().ok_or(Error::FailedToGetDisplay)?;
     let theme = IconTheme::for_display(&display);
@@ -78,9 +76,8 @@ fn build_ui(app: &Application, args: cli::Args) -> Result<()> {
             .css_classes(["workspace-list"])
             .orientation(Orientation::Vertical)
             .build();
-        let app_launcher_button = make_app_launcher_button(
-            args.borrow().app_launcher_command.as_deref(),
-        );
+        let app_launcher_button =
+            make_app_launcher_button(args.app_launcher_command.as_deref());
 
         section_center.append(&list);
 
@@ -97,7 +94,7 @@ fn build_ui(app: &Application, args: cli::Args) -> Result<()> {
         app_window.set_monitor(Some(&m));
         app_window.set_anchor(Edge::Left, true);
         app_window.set_default_size(0, m.geometry().height());
-        app_window.set_margin_bottom(args.borrow().margin_vertical);
+        app_window.set_margin_bottom(args.margin_vertical);
         app_window.set_title(Some(TITLE));
         app_window.set_child(Some(&window_content));
         app_window.set_focusable(true);
@@ -107,106 +104,98 @@ fn build_ui(app: &Application, args: cli::Args) -> Result<()> {
     }
 
     // Execute niri messages thread
-    glib::spawn_future_local(clone!(
-        #[strong]
-        workspaces_lists,
-        #[strong]
-        args,
-        async move {
-            let result: Result<()> = async {
-                let mut popovers: Vec<Popover> = Vec::new();
-                while let Ok(msg) = niri_receiver.recv().await {
-                    if args.borrow().verbose {
-                        eprintln!("MESSAGE RECEIVED: {msg:?}");
+    glib::spawn_future_local(async move {
+        let result: Result<()> = async {
+            let mut popovers: Vec<Popover> = Vec::new();
+            while let Ok(msg) = niri_receiver.recv().await {
+                if args.verbose {
+                    eprintln!("MESSAGE RECEIVED: {msg:?}");
+                }
+
+                // Update app_state
+                match msg {
+                    Message::Event(event) => {
+                        app_state.niri.apply_event(event)?;
+                    }
+                    Message::NiriState(niri_state) => {
+                        app_state.niri = niri_state;
+                    }
+                }
+
+                unparent_popovers(&popovers);
+                clear_workspaces_list(&workspaces_lists);
+
+                // Create a home button for each list
+                for list in &workspaces_lists {
+                    if !args.no_home_button {
+                        let output = get_output(list)?;
+                        let active =
+                            app_state.niri.is_last_workspace_active(&output)?;
+                        let last_workspace_id =
+                            app_state.niri.get_last_workspace_id(&output)?;
+                        let home_button =
+                            make_home_button(active, last_workspace_id);
+                        list.append(&home_button);
+                    }
+                }
+
+                // Create all widgets for the workspaces list
+                for workspace in &app_state.niri.workspaces {
+                    let workspace_id = workspace.id;
+                    let workspace_idx = workspace.idx;
+                    let workspace_is_active = workspace.is_active;
+                    let workspace_output = workspace
+                        .output
+                        .as_ref()
+                        .ok_or(Error::WorkspaceHasNoOutput)?;
+                    let workspace_box = make_workspace_content_box(
+                        workspace_is_active,
+                        workspace_id,
+                    );
+
+                    // Make the widget for the windows on this workspace
+                    for window in &app_state.niri.windows {
+                        if let Some(ws_id) = window.workspace_id
+                            && ws_id == workspace_id
+                        {
+                            let app_icon_button = make_app_icon_button(
+                                workspace,
+                                window,
+                                &theme,
+                                &mut popovers,
+                            );
+                            workspace_box.append(&app_icon_button);
+                        }
                     }
 
-                    // Update app_state
-                    match msg {
-                        Message::Event(event) => {
-                            app_state.niri.apply_event(event)?;
-                        }
-                        Message::NiriState(niri_state) => {
-                            app_state.niri = niri_state;
-                        }
-                    }
-
-                    unparent_popovers(&popovers);
-                    clear_workspaces_list(&workspaces_lists);
-
-                    // Create a home button for each list
+                    // Append the workspace row to the correct list
                     for list in &workspaces_lists {
-                        if !args.borrow().no_home_button {
-                            let output = get_output(list)?;
-                            let active = app_state
-                                .niri
-                                .is_last_workspace_active(&output)?;
-                            let last_workspace_id = app_state
-                                .niri
-                                .get_last_workspace_id(&output)?;
-                            let home_button =
-                                make_home_button(active, last_workspace_id);
-                            list.append(&home_button);
-                        }
-                    }
-
-                    // Create all widgets for the workspaces list
-                    for workspace in &app_state.niri.workspaces {
-                        let workspace_id = workspace.id;
-                        let workspace_idx = workspace.idx;
-                        let workspace_is_active = workspace.is_active;
-                        let workspace_output = workspace
+                        let list_widget_output = get_output(list)?;
+                        let ws_output = workspace
                             .output
                             .as_ref()
                             .ok_or(Error::WorkspaceHasNoOutput)?;
-                        let workspace_box = make_workspace_content_box(
-                            workspace_is_active,
-                            workspace_id,
-                        );
 
-                        // Make the widget for the windows on this workspace
-                        for window in &app_state.niri.windows {
-                            if let Some(ws_id) = window.workspace_id
-                                && ws_id == workspace_id
-                            {
-                                let app_icon_button = make_app_icon_button(
-                                    workspace,
-                                    window,
-                                    &theme,
-                                    &mut popovers,
-                                );
-                                workspace_box.append(&app_icon_button);
-                            }
-                        }
-
-                        // Append the workspace row to the correct list
-                        for list in &workspaces_lists {
-                            let list_widget_output = get_output(list)?;
-                            let ws_output = workspace
-                                .output
-                                .as_ref()
-                                .ok_or(Error::WorkspaceHasNoOutput)?;
-
-                            // Check if the workspace is on this output
-                            if *ws_output == list_widget_output {
-                                let middle_row = make_middle_row_content_box(
-                                    args.borrow().workspace_gap,
-                                    workspace_idx,
-                                    workspace_output,
-                                );
-                                list.append(&middle_row);
-                                list.append(&workspace_box);
-                            }
+                        // Check if the workspace is on this output
+                        if *ws_output == list_widget_output {
+                            let middle_row = make_middle_row_content_box(
+                                args.workspace_gap,
+                                workspace_idx,
+                                workspace_output,
+                            );
+                            list.append(&middle_row);
+                            list.append(&workspace_box);
                         }
                     }
                 }
-                Ok(())
             }
-            .await;
-            if let Err(err) = result {
-                eprintln!("Niri event thread received an error: {err}");
-            }
+            Ok(())
         }
-    ));
+        .await;
+        if let Err(err) = result {
+            eprintln!("Niri event thread received an error: {err}");
+        }
+    });
 
     for w in &app_windows {
         w.present();
@@ -243,10 +232,10 @@ fn get_output(w: &impl IsA<Widget>) -> Result<String> {
         .to_string())
 }
 
-fn load_css(args: cli::Args) -> Result<()> {
-    let app_launcher_button_color = args.app_launcher_button_color;
-    let primary_bg_color = args.primary_bg_color;
-    let home_button_color = args.home_button_color;
+fn load_css(args: &cli::Args) -> Result<()> {
+    let app_launcher_button_color = &args.app_launcher_button_color;
+    let primary_bg_color = &args.primary_bg_color;
+    let home_button_color = &args.home_button_color;
 
     let provider = CssProvider::new();
     provider.load_from_string(&format!(
