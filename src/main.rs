@@ -14,11 +14,13 @@ use gtk::{
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use niri_ipc::{
     Action, Event, Request, Response, Window, Workspace, WorkspaceReferenceArg,
-    socket,
+    socket::Socket,
 };
 use std::boxed;
 use std::cell::RefCell;
 use std::process::Command;
+
+type Result<T> = std::result::Result<T, Error>;
 
 const APP_ID: &str = "com.github.tannerweber.nirir_bar";
 const TITLE: &str = "Nirir Bar";
@@ -50,7 +52,7 @@ struct AppState {
     niri: NiriState,
 }
 
-fn build_ui(app: &Application, args: cli::Args) -> Result<(), Error> {
+fn build_ui(app: &Application, args: cli::Args) -> Result<()> {
     let args = RefCell::new(args);
     let mut app_state = AppState::default();
     let display = Display::default().ok_or(Error::FailedToGetDisplay)?;
@@ -114,7 +116,7 @@ fn build_ui(app: &Application, args: cli::Args) -> Result<(), Error> {
         #[strong]
         args,
         async move {
-            let result: Result<(), Error> = async {
+            let result: Result<()> = async {
                 let mut popovers: Vec<Popover> = Vec::new();
                 while let Ok(msg) = niri_receiver.recv().await {
                     if args.borrow().verbose {
@@ -142,11 +144,12 @@ fn build_ui(app: &Application, args: cli::Args) -> Result<(), Error> {
                                 .niri
                                 .is_last_workspace_active(&output)?;
                             let home_button = make_home_button(active);
+                            let last_workspace_id = app_state
+                                .niri
+                                .get_last_workspace_id(&output)?;
                             home_button.connect_clicked(move |_| {
                                 #[allow(clippy::unwrap_used)]
-                                let id =
-                                    get_last_workspace_id(&output).unwrap();
-                                let _ = focus_workspace(id);
+                                let _ = focus_workspace(last_workspace_id);
                             });
                             let wrapper = Box::builder()
                                 .css_classes(["wrapper"])
@@ -230,7 +233,8 @@ struct NiriState {
 }
 
 impl NiriState {
-    fn apply_event(&mut self, event: Event) -> Result<(), Error> {
+    #[allow(clippy::too_many_lines)]
+    fn apply_event(&mut self, event: Event) -> Result<()> {
         use Event as E;
         match event {
             E::WorkspacesChanged { workspaces } => {
@@ -337,8 +341,8 @@ impl NiriState {
         Ok(())
     }
 
-    fn is_last_workspace_active(&self, output: &str) -> Result<bool, Error> {
-        let id = get_last_workspace_id(output)?;
+    fn is_last_workspace_active(&self, output: &str) -> Result<bool> {
+        let id = self.get_last_workspace_id(output)?;
         for w in &self.workspaces {
             if w.id == id {
                 return Ok(w.is_active);
@@ -346,11 +350,30 @@ impl NiriState {
         }
         Ok(false)
     }
+
+    fn get_last_workspace_id(&self, output: &str) -> Result<u64> {
+        let mut last_workspace_id: u64 = 0;
+        let mut last_workspace_index: u8 = 0;
+        for workspace in &self.workspaces {
+            if workspace
+                .output
+                .as_deref()
+                .ok_or(Error::WorkspaceHasNoOutput)?
+                == output
+                && workspace.idx >= last_workspace_index
+            {
+                last_workspace_index = workspace.idx;
+                last_workspace_id = workspace.id;
+            }
+        }
+
+        Ok(last_workspace_id)
+    }
 }
 
-fn niri_event_sender(sender: &Sender<Message>) -> Result<(), Error> {
+fn niri_event_sender(sender: &Sender<Message>) -> Result<()> {
     let mut niri_state = NiriState::default();
-    let mut niri_socket = socket::Socket::connect()?;
+    let mut niri_socket = Socket::connect()?;
     let reply = niri_socket
         .send(Request::Workspaces)
         .map_err(|_| Error::NiriCommunication)?
@@ -659,11 +682,8 @@ fn make_home_button(focused: bool) -> Button {
         .build()
 }
 
-fn move_window_to_workspace(
-    window_id: u64,
-    workspace_id: u64,
-) -> Result<(), Error> {
-    socket::Socket::connect()?
+fn move_window_to_workspace(window_id: u64, workspace_id: u64) -> Result<()> {
+    Socket::connect()?
         .send(Request::Action(Action::MoveWindowToWorkspace {
             window_id: Some(window_id),
             reference: WorkspaceReferenceArg::Id(workspace_id),
@@ -676,10 +696,11 @@ fn move_window_to_workspace(
 }
 
 fn move_window_to_workspace_name(
+    socket: &mut Socket,
     window_id: u64,
     workspace_name: &str,
-) -> Result<(), Error> {
-    socket::Socket::connect()?
+) -> Result<()> {
+    socket
         .send(Request::Action(Action::MoveWindowToWorkspace {
             window_id: Some(window_id),
             reference: WorkspaceReferenceArg::Name(workspace_name.to_string()),
@@ -691,18 +712,29 @@ fn move_window_to_workspace_name(
     Ok(())
 }
 
-fn name_last_workspace(output: &str) -> Result<(), Error> {
-    let id = get_last_workspace_id(output)?;
-
-    socket::Socket::connect()?
-        .send(Request::Action(Action::SetWorkspaceName {
-            name: TEMP_WORK_NAME.to_string(),
-            workspace: Some(WorkspaceReferenceArg::Id(id)),
-        }))
+fn name_last_workspace(socket: &mut Socket, output: &str) -> Result<()> {
+    match socket
+        .send(Request::Workspaces)
         .map_err(|_| Error::NiriCommunication)?
-        .map_err(Error::Niri)?;
-
-    Ok(())
+        .map_err(Error::Niri)?
+    {
+        Response::Workspaces(workspaces) => {
+            let id = NiriState {
+                workspaces,
+                windows: vec![],
+            }
+            .get_last_workspace_id(output)?;
+            socket
+                .send(Request::Action(Action::SetWorkspaceName {
+                    name: TEMP_WORK_NAME.to_string(),
+                    workspace: Some(WorkspaceReferenceArg::Id(id)),
+                }))
+                .map_err(|_| Error::NiriCommunication)?
+                .map_err(Error::Niri)?;
+            Ok(())
+        }
+        _ => Err(Error::NiriCommunication),
+    }
 }
 
 /// Moves the window to a new workspace above the one specified.
@@ -710,11 +742,12 @@ fn move_window_between_workspaces(
     window_id: u64,
     desination_index: u8,
     workspace_output: &str,
-) -> Result<(), Error> {
+) -> Result<()> {
     let desination_idx = desination_index.into();
-    name_last_workspace(workspace_output)?;
+    let mut socket = Socket::connect()?;
+    name_last_workspace(&mut socket, workspace_output)?;
 
-    socket::Socket::connect()?
+    socket
         .send(Request::Action(Action::MoveWorkspaceToIndex {
             index: desination_idx,
             reference: Some(WorkspaceReferenceArg::Name(
@@ -724,14 +757,14 @@ fn move_window_between_workspaces(
         .map_err(|_| Error::NiriCommunication)?
         .map_err(Error::Niri)?;
 
-    move_window_to_workspace_name(window_id, TEMP_WORK_NAME)?;
-    unset_temp_workspace_name()?;
+    move_window_to_workspace_name(&mut socket, window_id, TEMP_WORK_NAME)?;
+    unset_temp_workspace_name(&mut socket)?;
 
     Ok(())
 }
 
-fn unset_temp_workspace_name() -> Result<(), Error> {
-    socket::Socket::connect()?
+fn unset_temp_workspace_name(socket: &mut Socket) -> Result<()> {
+    socket
         .send(Request::Action(Action::UnsetWorkspaceName {
             reference: Some(WorkspaceReferenceArg::Name(
                 TEMP_WORK_NAME.to_string(),
@@ -743,30 +776,8 @@ fn unset_temp_workspace_name() -> Result<(), Error> {
     Ok(())
 }
 
-/// Returns the id of the highest index workspace for the given output.
-fn get_last_workspace_id(output: &str) -> Result<u64, Error> {
-    let mut last_workspace_id: u64 = 0;
-    let mut last_workspace_index: u8 = 0;
-    if let Response::Workspaces(workspaces) = socket::Socket::connect()?
-        .send(Request::Workspaces)
-        .map_err(|_| Error::NiriCommunication)?
-        .map_err(Error::Niri)?
-    {
-        for workspace in workspaces {
-            if workspace.output.ok_or(Error::WorkspaceHasNoOutput)? == output
-                && workspace.idx >= last_workspace_index
-            {
-                last_workspace_index = workspace.idx;
-                last_workspace_id = workspace.id;
-            }
-        }
-    }
-
-    Ok(last_workspace_id)
-}
-
-fn focus_window(window_id: u64) -> Result<(), Error> {
-    socket::Socket::connect()?
+fn focus_window(window_id: u64) -> Result<()> {
+    Socket::connect()?
         .send(Request::Action(Action::FocusWindow { id: window_id }))
         .map_err(|_| Error::NiriCommunication)?
         .map_err(Error::Niri)?;
@@ -774,8 +785,8 @@ fn focus_window(window_id: u64) -> Result<(), Error> {
     Ok(())
 }
 
-fn focus_workspace(workspace_id: u64) -> Result<(), Error> {
-    socket::Socket::connect()?
+fn focus_workspace(workspace_id: u64) -> Result<()> {
+    Socket::connect()?
         .send(Request::Action(Action::FocusWorkspace {
             reference: WorkspaceReferenceArg::Id(workspace_id),
         }))
@@ -798,7 +809,7 @@ fn sigterm(pid: i32) -> std::io::Result<()> {
     }
 }
 
-fn get_output(w: &impl IsA<Widget>) -> Result<String, Error> {
+fn get_output(w: &impl IsA<Widget>) -> Result<String> {
     Ok(w.display()
         .monitor_at_surface(
             &w.native()
@@ -816,7 +827,7 @@ fn spawn_app_launcher(command: &str) {
     let _ = Command::new("sh").args(["-c", command]).spawn();
 }
 
-fn load_css(args: cli::Args) -> Result<(), Error> {
+fn load_css(args: cli::Args) -> Result<()> {
     let app_launcher_button_color = args.app_launcher_button_color;
     let primary_bg_color = args.primary_bg_color;
     let home_button_color = args.home_button_color;
@@ -857,7 +868,7 @@ fn load_css(args: cli::Args) -> Result<(), Error> {
     Ok(())
 }
 
-fn get_monitors(display: &Display) -> Result<Vec<Monitor>, Error> {
+fn get_monitors(display: &Display) -> Result<Vec<Monitor>> {
     let mut monitors: Vec<Monitor> = Vec::new();
     let display_monitors = display.monitors();
 
