@@ -232,7 +232,7 @@ pub fn make_app_launcher_button(command: Option<&str>) -> Option<Box> {
                 .css_classes(["app-launcher-button"])
                 .child(
                     &Image::builder()
-                        .icon_name("feather-plus-symbolic")
+                        .icon_name("list-add-symbolic")
                         .css_classes(["app-launcher-icon"])
                         .icon_size(gtk::IconSize::Large)
                         .tooltip_text("Launch App")
