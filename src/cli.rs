@@ -21,7 +21,7 @@ pub struct Args {
     #[arg(long, default_value_t = D_WORKSPACE_GAP)]
     pub workspace_gap: i32,
 
-    /// The command that will be run with `sh` when the app launcher button
+    /// The command that will be run with `sh -c` when the app launcher button
     /// is pressed
     #[arg(long)]
     pub app_launcher_command: Option<String>,

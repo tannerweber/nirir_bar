@@ -317,3 +317,13 @@ pub fn close_window(window_id: u64) -> Result<()> {
     )
     .map(drop)
 }
+
+pub fn spawn_app_launcher(command: &str) -> Result<()> {
+    send(
+        &mut Socket::connect()?,
+        Request::Action(Action::SpawnSh {
+            command: command.to_string(),
+        }),
+    )
+    .map(drop)
+}

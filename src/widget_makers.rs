@@ -1,6 +1,7 @@
 use crate::niri_util::{
     close_window, focus_window, focus_workspace,
     move_window_between_workspaces, move_window_to_workspace,
+    spawn_app_launcher,
 };
 use glib::clone;
 use gtk::gdk::{self, ContentProvider, DragAction, prelude::*};
@@ -10,7 +11,6 @@ use gtk::{
     prelude::*,
 };
 use niri_ipc::{Window, Workspace};
-use std::process::Command;
 
 const WORKSPACE_HEIGHT: i32 = 25;
 
@@ -242,7 +242,7 @@ pub fn make_app_launcher_button(command: Option<&str>) -> Option<Box> {
             add_button_wrapper.append(&add_button);
 
             add_button.connect_clicked(move |_| {
-                spawn_app_launcher(&c);
+                let _ = spawn_app_launcher(&c);
             });
             Some(add_button_wrapper)
         },
@@ -277,8 +277,4 @@ pub fn make_home_button(focused: bool, last_workspace_id: u64) -> Box {
     wrapper.append(&button);
 
     wrapper
-}
-
-fn spawn_app_launcher(command: &str) {
-    let _ = Command::new("sh").args(["-c", command]).spawn();
 }
