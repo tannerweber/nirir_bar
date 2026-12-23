@@ -307,3 +307,13 @@ pub fn name_last_workspace(socket: &mut Socket, output: &str) -> Result<()> {
         _ => Err(Error::NiriCommunication),
     }
 }
+
+pub fn close_window(window_id: u64) -> Result<()> {
+    send(
+        &mut Socket::connect()?,
+        Request::Action(Action::CloseWindow {
+            id: Some(window_id),
+        }),
+    )
+    .map(drop)
+}

@@ -1,6 +1,6 @@
 use crate::niri_util::{
-    focus_window, focus_workspace, move_window_between_workspaces,
-    move_window_to_workspace,
+    close_window, focus_window, focus_workspace,
+    move_window_between_workspaces, move_window_to_workspace,
 };
 use glib::clone;
 use gtk::gdk::{self, ContentProvider, DragAction, prelude::*};
@@ -120,6 +120,7 @@ pub fn make_app_icon_button(
 ) -> Button {
     let workspace_id = workspace.id;
     let window_id = window.id;
+    let window_id_copy = window_id;
     let tooltip = make_tooltip(
         workspace.idx,
         workspace.name.as_deref(),
@@ -181,31 +182,29 @@ pub fn make_app_icon_button(
     button.add_controller(drop_target);
 
     // Quit button popover
-    if let Some(window_procid) = window.pid {
-        let quit_button = make_quit_button();
-        quit_button.connect_clicked(clone!(
-            #[strong]
-            window_procid,
-            move |_| {
-                #[allow(clippy::unwrap_used)]
-                sigterm(window_procid).unwrap();
-            }
-        ));
-        let popover = Popover::builder()
-            .css_classes(["app-popover-menu"])
-            .has_arrow(false)
-            .child(&quit_button)
-            .build();
-        popover.set_parent(&button);
-        popovers.push(popover.clone());
-        let popover_gesture = GestureClick::new();
-        popover_gesture.set_button(gdk::BUTTON_SECONDARY);
-        popover_gesture.connect_released(clone!(move |_, _, _, _| {
-            popover.popup();
-        }));
+    let quit_button = make_quit_button();
+    quit_button.connect_clicked(clone!(
+        #[strong]
+        window_id_copy,
+        move |_| {
+            #[allow(clippy::unwrap_used)]
+            let _ = close_window(window_id_copy);
+        }
+    ));
+    let popover = Popover::builder()
+        .css_classes(["app-popover-menu"])
+        .has_arrow(false)
+        .child(&quit_button)
+        .build();
+    popover.set_parent(&button);
+    popovers.push(popover.clone());
+    let popover_gesture = GestureClick::new();
+    popover_gesture.set_button(gdk::BUTTON_SECONDARY);
+    popover_gesture.connect_released(clone!(move |_, _, _, _| {
+        popover.popup();
+    }));
 
-        button.add_controller(popover_gesture);
-    }
+    button.add_controller(popover_gesture);
 
     button
 }
@@ -282,17 +281,4 @@ pub fn make_home_button(focused: bool, last_workspace_id: u64) -> Box {
 
 fn spawn_app_launcher(command: &str) {
     let _ = Command::new("sh").args(["-c", command]).spawn();
-}
-
-fn sigterm(pid: i32) -> std::io::Result<()> {
-    let status = Command::new("kill")
-        .arg("-TERM")
-        .arg(pid.to_string())
-        .status()?;
-
-    if status.success() {
-        Ok(())
-    } else {
-        Err(std::io::Error::other(format!("kill exited with {status}")))
-    }
 }
