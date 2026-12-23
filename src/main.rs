@@ -52,6 +52,7 @@ struct AppState {
     niri: NiriState,
 }
 
+#[allow(clippy::too_many_lines)]
 fn build_ui(app: &Application, args: cli::Args) -> Result<()> {
     let args = RefCell::new(args);
     let mut app_state = AppState::default();
@@ -143,20 +144,12 @@ fn build_ui(app: &Application, args: cli::Args) -> Result<()> {
                             let active = app_state
                                 .niri
                                 .is_last_workspace_active(&output)?;
-                            let home_button = make_home_button(active);
                             let last_workspace_id = app_state
                                 .niri
                                 .get_last_workspace_id(&output)?;
-                            home_button.connect_clicked(move |_| {
-                                #[allow(clippy::unwrap_used)]
-                                let _ = focus_workspace(last_workspace_id);
-                            });
-                            let wrapper = Box::builder()
-                                .css_classes(["wrapper"])
-                                .halign(Align::Center)
-                                .build();
-                            wrapper.append(&home_button);
-                            list.append(&wrapper);
+                            let home_button =
+                                make_home_button(active, last_workspace_id);
+                            list.append(&home_button);
                         }
                     }
 
@@ -653,13 +646,13 @@ fn make_app_launcher_button(command: Option<&str>) -> Option<Box> {
     )
 }
 
-fn make_home_button(focused: bool) -> Button {
+fn make_home_button(focused: bool, last_workspace_id: u64) -> Box {
     let css_class = if focused {
         "home-button-focused"
     } else {
         "home-button-unfocused"
     };
-    Button::builder()
+    let button = Button::builder()
         .css_classes([css_class])
         .child(
             &Image::builder()
@@ -669,7 +662,18 @@ fn make_home_button(focused: bool) -> Button {
                 .tooltip_text("Go Home")
                 .build(),
         )
-        .build()
+        .build();
+    button.connect_clicked(move |_| {
+        #[allow(clippy::unwrap_used)]
+        let _ = focus_workspace(last_workspace_id);
+    });
+    let wrapper = Box::builder()
+        .css_classes(["wrapper"])
+        .halign(Align::Center)
+        .build();
+    wrapper.append(&button);
+
+    wrapper
 }
 
 fn send(socket: &mut Socket, request: Request) -> Result<Response> {
