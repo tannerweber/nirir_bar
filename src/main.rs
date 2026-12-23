@@ -16,6 +16,7 @@ use niri_ipc::{
     Action, Event, Request, Response, Window, Workspace, WorkspaceReferenceArg,
     socket,
 };
+use std::boxed;
 use std::cell::RefCell;
 use std::process::Command;
 
@@ -29,8 +30,18 @@ fn main() -> glib::ExitCode {
     let args = cli::Args::parse();
     let args_copy = args.clone();
     let app = Application::builder().application_id(APP_ID).build();
-    app.connect_startup(move |_| load_css(args_copy.clone()));
-    app.connect_activate(move |app| build_ui(app, args.clone()));
+    app.connect_startup(move |_| {
+        if let Err(err) = load_css(args_copy.clone()) {
+            eprintln!("{err}");
+            std::process::exit(1);
+        }
+    });
+    app.connect_activate(move |app| {
+        if let Err(err) = build_ui(app, args.clone()) {
+            eprintln!("{err}");
+            std::process::exit(1);
+        }
+    });
     app.run_with_args(&Vec::<String>::new())
 }
 
@@ -39,16 +50,17 @@ struct AppState {
     niri: NiriState,
 }
 
-fn build_ui(app: &Application, args: cli::Args) {
+fn build_ui(app: &Application, args: cli::Args) -> Result<(), Error> {
     let args = RefCell::new(args);
     let mut app_state = AppState::default();
-    let theme = IconTheme::for_display(&Display::default().unwrap());
+    let display = Display::default().ok_or(Error::FailedToGetDisplay)?;
+    let theme = IconTheme::for_display(&display);
 
     let (niri_sender, niri_receiver) = bounded::<Message>(1);
     gio::spawn_blocking(move || niri_event_sender(&niri_sender));
 
     // Store references to widgets
-    let monitors: Vec<Monitor> = get_monitors();
+    let monitors: Vec<Monitor> = get_monitors(&display)?;
     let mut app_windows: Vec<ApplicationWindow> = Vec::new();
     let mut workspaces_lists: Vec<Box> = Vec::new();
 
@@ -102,88 +114,104 @@ fn build_ui(app: &Application, args: cli::Args) {
         #[strong]
         args,
         async move {
-            let mut popovers: Vec<Popover> = Vec::new();
-            while let Ok(msg) = niri_receiver.recv().await {
-                if args.borrow().verbose {
-                    eprintln!("MESSAGE RECEIVED: {msg:?}");
-                }
-
-                // Update app_state
-                match msg {
-                    Message::Event(event) => {
-                        app_state.niri.apply_event(event);
+            let result: Result<(), Error> = async {
+                let mut popovers: Vec<Popover> = Vec::new();
+                while let Ok(msg) = niri_receiver.recv().await {
+                    if args.borrow().verbose {
+                        eprintln!("MESSAGE RECEIVED: {msg:?}");
                     }
-                    Message::NiriState(niri_state) => {
-                        app_state.niri = niri_state;
-                    }
-                }
 
-                unparent_popovers(&popovers);
-                clear_workspaces_list(&workspaces_lists);
-
-                // Create a home button for each list
-                for list in &workspaces_lists {
-                    if !args.borrow().no_home_button {
-                        let output = get_output(list);
-                        let active =
-                            app_state.niri.is_last_workspace_active(&output);
-                        let home_button = make_home_button(active);
-                        home_button.connect_clicked(move |_| {
-                            let id = get_last_workspace_id(&output);
-                            focus_workspace(id);
-                        });
-                        let wrapper = Box::builder()
-                            .css_classes(["wrapper"])
-                            .halign(Align::Center)
-                            .build();
-                        wrapper.append(&home_button);
-                        list.append(&wrapper);
-                    }
-                }
-
-                // Create all widgets for the workspaces list
-                for workspace in &app_state.niri.workspaces {
-                    let workspace_id = workspace.id;
-                    let workspace_idx = workspace.idx;
-                    let workspace_is_active = workspace.is_active;
-                    let workspace_output = workspace.output.as_ref().unwrap();
-                    let workspace_box = make_workspace_content_box(
-                        workspace_is_active,
-                        workspace_id,
-                    );
-
-                    // Make the widget for the windows on this workspace
-                    for window in &app_state.niri.windows {
-                        if let Some(ws_id) = window.workspace_id
-                            && ws_id == workspace_id
-                        {
-                            let app_icon_button = make_app_icon_button(
-                                workspace,
-                                window,
-                                &theme,
-                                &mut popovers,
-                            );
-                            workspace_box.append(&app_icon_button);
+                    // Update app_state
+                    match msg {
+                        Message::Event(event) => {
+                            app_state.niri.apply_event(event)?;
+                        }
+                        Message::NiriState(niri_state) => {
+                            app_state.niri = niri_state;
                         }
                     }
 
-                    // Append the workspace row to the correct list
+                    unparent_popovers(&popovers);
+                    clear_workspaces_list(&workspaces_lists);
+
+                    // Create a home button for each list
                     for list in &workspaces_lists {
-                        let list_widget_output = get_output(list);
-                        let ws_output = workspace.output.as_ref().unwrap();
+                        if !args.borrow().no_home_button {
+                            let output = get_output(list)?;
+                            let active = app_state
+                                .niri
+                                .is_last_workspace_active(&output)?;
+                            let home_button = make_home_button(active);
+                            home_button.connect_clicked(move |_| {
+                                #[allow(clippy::unwrap_used)]
+                                let id =
+                                    get_last_workspace_id(&output).unwrap();
+                                let _ = focus_workspace(id);
+                            });
+                            let wrapper = Box::builder()
+                                .css_classes(["wrapper"])
+                                .halign(Align::Center)
+                                .build();
+                            wrapper.append(&home_button);
+                            list.append(&wrapper);
+                        }
+                    }
 
-                        // Check if the workspace is on this output
-                        if *ws_output == list_widget_output {
-                            let middle_row = make_middle_row_content_box(
-                                args.borrow().workspace_gap,
-                                workspace_idx,
-                                workspace_output,
-                            );
-                            list.append(&middle_row);
-                            list.append(&workspace_box);
+                    // Create all widgets for the workspaces list
+                    for workspace in &app_state.niri.workspaces {
+                        let workspace_id = workspace.id;
+                        let workspace_idx = workspace.idx;
+                        let workspace_is_active = workspace.is_active;
+                        let workspace_output = workspace
+                            .output
+                            .as_ref()
+                            .ok_or(Error::WorkspaceHasNoOutput)?;
+                        let workspace_box = make_workspace_content_box(
+                            workspace_is_active,
+                            workspace_id,
+                        );
+
+                        // Make the widget for the windows on this workspace
+                        for window in &app_state.niri.windows {
+                            if let Some(ws_id) = window.workspace_id
+                                && ws_id == workspace_id
+                            {
+                                let app_icon_button = make_app_icon_button(
+                                    workspace,
+                                    window,
+                                    &theme,
+                                    &mut popovers,
+                                );
+                                workspace_box.append(&app_icon_button);
+                            }
+                        }
+
+                        // Append the workspace row to the correct list
+                        for list in &workspaces_lists {
+                            let list_widget_output = get_output(list)?;
+                            let ws_output = workspace
+                                .output
+                                .as_ref()
+                                .ok_or(Error::WorkspaceHasNoOutput)?;
+
+                            // Check if the workspace is on this output
+                            if *ws_output == list_widget_output {
+                                let middle_row = make_middle_row_content_box(
+                                    args.borrow().workspace_gap,
+                                    workspace_idx,
+                                    workspace_output,
+                                );
+                                list.append(&middle_row);
+                                list.append(&workspace_box);
+                            }
                         }
                     }
                 }
+                Ok(())
+            }
+            .await;
+            if let Err(err) = result {
+                eprintln!("Niri event thread received an error: {err}");
             }
         }
     ));
@@ -191,6 +219,8 @@ fn build_ui(app: &Application, args: cli::Args) {
     for w in &app_windows {
         w.present();
     }
+
+    Ok(())
 }
 
 #[derive(Debug, Clone, Default)]
@@ -200,7 +230,7 @@ struct NiriState {
 }
 
 impl NiriState {
-    fn apply_event(&mut self, event: Event) {
+    fn apply_event(&mut self, event: Event) -> Result<(), Error> {
         use Event as E;
         match event {
             E::WorkspacesChanged { workspaces } => {
@@ -218,7 +248,13 @@ impl NiriState {
                 }
                 if let Some(output) = newly_activated_output {
                     for w in &mut self.workspaces {
-                        if *w.output.as_ref().unwrap() == output && w.id != id {
+                        if *w
+                            .output
+                            .as_ref()
+                            .ok_or(Error::WorkspaceHasNoOutput)?
+                            == output
+                            && w.id != id
+                        {
                             w.is_active = false;
                         }
                     }
@@ -292,34 +328,42 @@ impl NiriState {
             let mut count: u64 = 0;
             for w in &self.windows {
                 if w.is_focused {
-                    count += 1;
+                    count = count.saturating_add(1);
                 }
             }
             debug_assert!(count <= 1, "Niri event handling logic is incorrect");
         }
+
+        Ok(())
     }
 
-    fn is_last_workspace_active(&self, output: &str) -> bool {
-        let id = get_last_workspace_id(output);
+    fn is_last_workspace_active(&self, output: &str) -> Result<bool, Error> {
+        let id = get_last_workspace_id(output)?;
         for w in &self.workspaces {
             if w.id == id {
-                return w.is_active;
+                return Ok(w.is_active);
             }
         }
-        false
+        Ok(false)
     }
 }
 
-fn niri_event_sender(sender: &Sender<Message>) {
+fn niri_event_sender(sender: &Sender<Message>) -> Result<(), Error> {
     let mut niri_state = NiriState::default();
-    let mut niri_socket = socket::Socket::connect().unwrap();
-    let reply = niri_socket.send(Request::Workspaces).unwrap().unwrap();
+    let mut niri_socket = socket::Socket::connect()?;
+    let reply = niri_socket
+        .send(Request::Workspaces)
+        .map_err(|_| Error::NiriCommunication)?
+        .map_err(Error::Niri)?;
 
     if let Response::Workspaces(workspaces) = reply {
         niri_state.workspaces = workspaces;
     }
 
-    let reply = niri_socket.send(Request::Windows).unwrap().unwrap();
+    let reply = niri_socket
+        .send(Request::Windows)
+        .map_err(|_| Error::NiriCommunication)?
+        .map_err(Error::Niri)?;
 
     if let Response::Windows(windows) = reply {
         niri_state.windows = windows;
@@ -327,14 +371,23 @@ fn niri_event_sender(sender: &Sender<Message>) {
 
     sender
         .send_blocking(Message::NiriState(niri_state))
-        .unwrap();
+        .map_err(|err| Error::AsyncChannelSend(boxed::Box::new(err)))?;
 
-    let reply = niri_socket.send(Request::EventStream).unwrap();
-    if matches!(reply, Ok(Response::Handled)) {
-        let mut read_event = niri_socket.read_events();
-        while let Ok(event) = read_event() {
-            sender.send_blocking(Message::Event(event)).unwrap();
+    let reply = niri_socket
+        .send(Request::EventStream)
+        .map_err(|_| Error::NiriCommunication)?;
+    match reply {
+        Ok(Response::Handled) => {
+            let mut read_event = niri_socket.read_events();
+            while let Ok(event) = read_event() {
+                sender.send_blocking(Message::Event(event)).map_err(|err| {
+                    Error::AsyncChannelSend(boxed::Box::new(err))
+                })?;
+            }
+            Ok(())
         }
+        Ok(_) => Err(Error::NiriCommunication),
+        Err(err) => Err(Error::Niri(err)),
     }
 }
 
@@ -381,25 +434,31 @@ fn make_workspace_content_box(active: bool, workspace_id: u64) -> Box {
         .build();
     let gesture = GestureClick::new();
     gesture.connect_released(clone!(move |_, _, _, _| {
-        focus_workspace(workspace_id);
+        let _ = focus_workspace(workspace_id);
     }));
     content_box.add_controller(gesture);
     let row_drop_target = DropTarget::new(u64::static_type(), DragAction::MOVE);
     row_drop_target.connect_drop(move |_, value, _, _| {
         value.get::<u64>().is_ok_and(|wid| {
-            move_window_to_workspace(wid, workspace_id);
+            let _ = move_window_to_workspace(wid, workspace_id);
             true
         })
     });
-    row_drop_target.connect_enter(move |dt, _, _| {
-        let the_box: Box = dt.widget().unwrap().downcast().unwrap();
-        the_box.set_css_classes(&["workspace-row-drop-hover"]);
-        DragAction::NONE
-    });
-    row_drop_target.connect_leave(move |dt| {
-        let the_box: Box = dt.widget().unwrap().downcast().unwrap();
-        the_box.set_css_classes(&[css_class]);
-    });
+    row_drop_target.connect_enter(
+        #[allow(clippy::unwrap_used)]
+        move |dt, _, _| {
+            let the_box: Box = dt.widget().unwrap().downcast().unwrap();
+            the_box.set_css_classes(&["workspace-row-drop-hover"]);
+            DragAction::NONE
+        },
+    );
+    row_drop_target.connect_leave(
+        #[allow(clippy::unwrap_used)]
+        move |dt| {
+            let the_box: Box = dt.widget().unwrap().downcast().unwrap();
+            the_box.set_css_classes(&[css_class]);
+        },
+    );
     content_box.add_controller(row_drop_target);
     content_box
 }
@@ -418,20 +477,26 @@ fn make_middle_row_content_box(height: i32, idx: u8, output: &str) -> Box {
         output,
         move |_, value, _, _| {
             value.get::<u64>().is_ok_and(|wid| {
-                move_window_between_workspaces(wid, idx, &output);
+                let _ = move_window_between_workspaces(wid, idx, &output);
                 true
             })
         },
     ));
-    middle_row_drop_target.connect_enter(move |dt, _, _| {
-        let the_box: Box = dt.widget().unwrap().downcast().unwrap();
-        the_box.set_css_classes(&["middle-row-drop-hover"]);
-        DragAction::NONE
-    });
-    middle_row_drop_target.connect_leave(move |dt| {
-        let the_box: Box = dt.widget().unwrap().downcast().unwrap();
-        the_box.set_css_classes(&["middle-row"]);
-    });
+    middle_row_drop_target.connect_enter(
+        #[allow(clippy::unwrap_used)]
+        move |dt, _, _| {
+            let the_box: Box = dt.widget().unwrap().downcast().unwrap();
+            the_box.set_css_classes(&["middle-row-drop-hover"]);
+            DragAction::NONE
+        },
+    );
+    middle_row_drop_target.connect_leave(
+        #[allow(clippy::unwrap_used)]
+        move |dt| {
+            let the_box: Box = dt.widget().unwrap().downcast().unwrap();
+            the_box.set_css_classes(&["middle-row"]);
+        },
+    );
 
     middle_row.add_controller(middle_row_drop_target);
     middle_row
@@ -445,7 +510,6 @@ fn make_app_icon_button(
 ) -> Button {
     let workspace_id = workspace.id;
     let window_id = window.id;
-    let window_procid = window.pid.unwrap();
     let tooltip = make_tooltip(
         workspace.idx,
         workspace.name.as_deref(),
@@ -472,7 +536,7 @@ fn make_app_icon_button(
         #[strong]
         window_id,
         move |_| {
-            focus_window(window_id);
+            let _ = focus_window(window_id);
         }
     ));
 
@@ -500,34 +564,38 @@ fn make_app_icon_button(
     let drop_target = DropTarget::new(u64::static_type(), DragAction::MOVE);
     drop_target.connect_drop(move |_, value, _, _| {
         value.get::<u64>().is_ok_and(|wid| {
-            move_window_to_workspace(wid, workspace_id);
+            let _ = move_window_to_workspace(wid, workspace_id);
             true
         })
     });
     button.add_controller(drop_target);
 
     // Quit button popover
-    let quit_button = make_quit_button();
-    quit_button.connect_clicked(clone!(
-        #[strong]
-        window_procid,
-        move |_| {
-            sigterm(window_procid).unwrap();
-        }
-    ));
-    let popover = Popover::builder()
-        .css_classes(["app-popover-menu"])
-        .has_arrow(false)
-        .child(&quit_button)
-        .build();
-    popover.set_parent(&button);
-    popovers.push(popover.clone());
-    let popover_gesture = GestureClick::new();
-    popover_gesture.set_button(gdk::BUTTON_SECONDARY);
-    popover_gesture.connect_released(clone!(move |_, _, _, _| {
-        popover.popup();
-    }));
-    button.add_controller(popover_gesture);
+    if let Some(window_procid) = window.pid {
+        let quit_button = make_quit_button();
+        quit_button.connect_clicked(clone!(
+            #[strong]
+            window_procid,
+            move |_| {
+                #[allow(clippy::unwrap_used)]
+                sigterm(window_procid).unwrap();
+            }
+        ));
+        let popover = Popover::builder()
+            .css_classes(["app-popover-menu"])
+            .has_arrow(false)
+            .child(&quit_button)
+            .build();
+        popover.set_parent(&button);
+        popovers.push(popover.clone());
+        let popover_gesture = GestureClick::new();
+        popover_gesture.set_button(gdk::BUTTON_SECONDARY);
+        popover_gesture.connect_released(clone!(move |_, _, _, _| {
+            popover.popup();
+        }));
+
+        button.add_controller(popover_gesture);
+    }
 
     button
 }
@@ -591,41 +659,50 @@ fn make_home_button(focused: bool) -> Button {
         .build()
 }
 
-fn move_window_to_workspace(window_id: u64, workspace_id: u64) {
-    socket::Socket::connect()
-        .unwrap()
+fn move_window_to_workspace(
+    window_id: u64,
+    workspace_id: u64,
+) -> Result<(), Error> {
+    socket::Socket::connect()?
         .send(Request::Action(Action::MoveWindowToWorkspace {
             window_id: Some(window_id),
             reference: WorkspaceReferenceArg::Id(workspace_id),
             focus: false,
         }))
-        .unwrap()
-        .unwrap();
+        .map_err(|_| Error::NiriCommunication)?
+        .map_err(Error::Niri)?;
+
+    Ok(())
 }
 
-fn move_window_to_workspace_name(window_id: u64, workspace_name: &str) {
-    socket::Socket::connect()
-        .unwrap()
+fn move_window_to_workspace_name(
+    window_id: u64,
+    workspace_name: &str,
+) -> Result<(), Error> {
+    socket::Socket::connect()?
         .send(Request::Action(Action::MoveWindowToWorkspace {
             window_id: Some(window_id),
             reference: WorkspaceReferenceArg::Name(workspace_name.to_string()),
             focus: false,
         }))
-        .unwrap()
-        .unwrap();
+        .map_err(|_| Error::NiriCommunication)?
+        .map_err(Error::Niri)?;
+
+    Ok(())
 }
 
-fn name_last_workspace(output: &str) {
-    let id = get_last_workspace_id(output);
+fn name_last_workspace(output: &str) -> Result<(), Error> {
+    let id = get_last_workspace_id(output)?;
 
-    socket::Socket::connect()
-        .unwrap()
+    socket::Socket::connect()?
         .send(Request::Action(Action::SetWorkspaceName {
             name: TEMP_WORK_NAME.to_string(),
             workspace: Some(WorkspaceReferenceArg::Id(id)),
         }))
-        .unwrap()
-        .unwrap();
+        .map_err(|_| Error::NiriCommunication)?
+        .map_err(Error::Niri)?;
+
+    Ok(())
 }
 
 /// Moves the window to a new workspace above the one specified.
@@ -633,49 +710,50 @@ fn move_window_between_workspaces(
     window_id: u64,
     desination_index: u8,
     workspace_output: &str,
-) {
-    let desination_idx = desination_index as usize;
-    name_last_workspace(workspace_output);
+) -> Result<(), Error> {
+    let desination_idx = desination_index.into();
+    name_last_workspace(workspace_output)?;
 
-    socket::Socket::connect()
-        .unwrap()
+    socket::Socket::connect()?
         .send(Request::Action(Action::MoveWorkspaceToIndex {
             index: desination_idx,
             reference: Some(WorkspaceReferenceArg::Name(
                 TEMP_WORK_NAME.to_string(),
             )),
         }))
-        .unwrap()
-        .unwrap();
+        .map_err(|_| Error::NiriCommunication)?
+        .map_err(Error::Niri)?;
 
-    move_window_to_workspace_name(window_id, TEMP_WORK_NAME);
-    unset_temp_workspace_name();
+    move_window_to_workspace_name(window_id, TEMP_WORK_NAME)?;
+    unset_temp_workspace_name()?;
+
+    Ok(())
 }
 
-fn unset_temp_workspace_name() {
-    socket::Socket::connect()
-        .unwrap()
+fn unset_temp_workspace_name() -> Result<(), Error> {
+    socket::Socket::connect()?
         .send(Request::Action(Action::UnsetWorkspaceName {
             reference: Some(WorkspaceReferenceArg::Name(
                 TEMP_WORK_NAME.to_string(),
             )),
         }))
-        .unwrap()
-        .unwrap();
+        .map_err(|_| Error::NiriCommunication)?
+        .map_err(Error::Niri)?;
+
+    Ok(())
 }
 
 /// Returns the id of the highest index workspace for the given output.
-fn get_last_workspace_id(output: &str) -> u64 {
+fn get_last_workspace_id(output: &str) -> Result<u64, Error> {
     let mut last_workspace_id: u64 = 0;
     let mut last_workspace_index: u8 = 0;
-    if let Response::Workspaces(workspaces) = socket::Socket::connect()
-        .unwrap()
+    if let Response::Workspaces(workspaces) = socket::Socket::connect()?
         .send(Request::Workspaces)
-        .unwrap()
-        .unwrap()
+        .map_err(|_| Error::NiriCommunication)?
+        .map_err(Error::Niri)?
     {
         for workspace in workspaces {
-            if workspace.output.unwrap() == output
+            if workspace.output.ok_or(Error::WorkspaceHasNoOutput)? == output
                 && workspace.idx >= last_workspace_index
             {
                 last_workspace_index = workspace.idx;
@@ -683,25 +761,28 @@ fn get_last_workspace_id(output: &str) -> u64 {
             }
         }
     }
-    last_workspace_id
+
+    Ok(last_workspace_id)
 }
 
-fn focus_window(window_id: u64) {
-    socket::Socket::connect()
-        .unwrap()
+fn focus_window(window_id: u64) -> Result<(), Error> {
+    socket::Socket::connect()?
         .send(Request::Action(Action::FocusWindow { id: window_id }))
-        .unwrap()
-        .unwrap();
+        .map_err(|_| Error::NiriCommunication)?
+        .map_err(Error::Niri)?;
+
+    Ok(())
 }
 
-fn focus_workspace(workspace_id: u64) {
-    socket::Socket::connect()
-        .unwrap()
+fn focus_workspace(workspace_id: u64) -> Result<(), Error> {
+    socket::Socket::connect()?
         .send(Request::Action(Action::FocusWorkspace {
             reference: WorkspaceReferenceArg::Id(workspace_id),
         }))
-        .unwrap()
-        .unwrap();
+        .map_err(|_| Error::NiriCommunication)?
+        .map_err(Error::Niri)?;
+
+    Ok(())
 }
 
 fn sigterm(pid: i32) -> std::io::Result<()> {
@@ -717,20 +798,25 @@ fn sigterm(pid: i32) -> std::io::Result<()> {
     }
 }
 
-fn get_output(w: &impl IsA<Widget>) -> String {
-    w.display()
-        .monitor_at_surface(&w.native().unwrap().surface().unwrap())
-        .unwrap()
+fn get_output(w: &impl IsA<Widget>) -> Result<String, Error> {
+    Ok(w.display()
+        .monitor_at_surface(
+            &w.native()
+                .ok_or(Error::FailedToGetWidgetOutput)?
+                .surface()
+                .ok_or(Error::FailedToGetWidgetOutput)?,
+        )
+        .ok_or(Error::FailedToGetWidgetOutput)?
         .connector()
-        .unwrap()
-        .to_string()
+        .ok_or(Error::FailedToGetWidgetOutput)?
+        .to_string())
 }
 
 fn spawn_app_launcher(command: &str) {
     let _ = Command::new("sh").args(["-c", command]).spawn();
 }
 
-fn load_css(args: cli::Args) {
+fn load_css(args: cli::Args) -> Result<(), Error> {
     let app_launcher_button_color = args.app_launcher_button_color;
     let primary_bg_color = args.primary_bg_color;
     let home_button_color = args.home_button_color;
@@ -763,26 +849,80 @@ fn load_css(args: cli::Args) {
 
     // Add the provider to the default screen
     gtk::style_context_add_provider_for_display(
-        &Display::default().unwrap(),
+        &Display::default().ok_or(Error::FailedToGetDisplay)?,
         &provider,
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
+
+    Ok(())
 }
 
-fn get_monitors() -> Vec<Monitor> {
+fn get_monitors(display: &Display) -> Result<Vec<Monitor>, Error> {
     let mut monitors: Vec<Monitor> = Vec::new();
-    let display_monitors = Display::default().unwrap().monitors();
+    let display_monitors = display.monitors();
 
     for result in &display_monitors {
-        let monitor: Monitor = result.unwrap().downcast().unwrap();
+        let monitor: Monitor = result
+            .map_err(|_| Error::DowncastLogic)?
+            .downcast()
+            .map_err(|_| Error::DowncastLogic)?;
         monitors.push(monitor);
     }
 
-    monitors
+    Ok(monitors)
 }
 
 #[derive(Debug, Clone)]
 enum Message {
     Event(Event),
     NiriState(NiriState),
+}
+
+#[derive(Debug)]
+pub enum Error {
+    AsyncChannelSend(boxed::Box<dyn std::error::Error + Send>),
+    DowncastLogic,
+    FailedToGetDisplay,
+    FailedToGetWidgetOutput,
+    Io(std::io::Error),
+    Niri(String),
+    NiriCommunication,
+    WorkspaceHasNoOutput,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            Self::AsyncChannelSend(ref err) => {
+                write!(f, "async_channel send error: {err}")
+            }
+            Self::DowncastLogic => {
+                write!(f, "glib downcast logic error")
+            }
+            Self::FailedToGetDisplay => {
+                write!(f, "Failed to get gdk display error")
+            }
+            Self::FailedToGetWidgetOutput => {
+                write!(f, "Failed to get the output of a widget error")
+            }
+            Self::Io(ref err) => {
+                write!(f, "STD IO error: {err}")
+            }
+            Self::Niri(ref err) => {
+                write!(f, "Niri error: {err}")
+            }
+            Self::NiriCommunication => {
+                write!(f, "Communiation with niri error")
+            }
+            Self::WorkspaceHasNoOutput => {
+                write!(f, "A niri workspace has no output error")
+            }
+        }
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(value: std::io::Error) -> Self {
+        Self::Io(value)
+    }
 }
