@@ -374,21 +374,14 @@ impl NiriState {
 fn niri_event_sender(sender: &Sender<Message>) -> Result<()> {
     let mut niri_state = NiriState::default();
     let mut niri_socket = Socket::connect()?;
-    let reply = niri_socket
-        .send(Request::Workspaces)
-        .map_err(|_| Error::NiriCommunication)?
-        .map_err(Error::Niri)?;
 
-    if let Response::Workspaces(workspaces) = reply {
+    let response = send(&mut niri_socket, Request::Workspaces)?;
+    if let Response::Workspaces(workspaces) = response {
         niri_state.workspaces = workspaces;
     }
 
-    let reply = niri_socket
-        .send(Request::Windows)
-        .map_err(|_| Error::NiriCommunication)?
-        .map_err(Error::Niri)?;
-
-    if let Response::Windows(windows) = reply {
+    let response = send(&mut niri_socket, Request::Windows)?;
+    if let Response::Windows(windows) = response {
         niri_state.windows = windows;
     }
 
@@ -396,11 +389,9 @@ fn niri_event_sender(sender: &Sender<Message>) -> Result<()> {
         .send_blocking(Message::NiriState(niri_state))
         .map_err(|err| Error::AsyncChannelSend(boxed::Box::new(err)))?;
 
-    let reply = niri_socket
-        .send(Request::EventStream)
-        .map_err(|_| Error::NiriCommunication)?;
-    match reply {
-        Ok(Response::Handled) => {
+    let response = send(&mut niri_socket, Request::EventStream)?;
+    match response {
+        Response::Handled => {
             let mut read_event = niri_socket.read_events();
             while let Ok(event) = read_event() {
                 sender.send_blocking(Message::Event(event)).map_err(|err| {
@@ -409,8 +400,7 @@ fn niri_event_sender(sender: &Sender<Message>) -> Result<()> {
             }
             Ok(())
         }
-        Ok(_) => Err(Error::NiriCommunication),
-        Err(err) => Err(Error::Niri(err)),
+        _ => Err(Error::NiriIpcUnexpectedResponse),
     }
 }
 
@@ -682,17 +672,23 @@ fn make_home_button(focused: bool) -> Button {
         .build()
 }
 
+fn send(socket: &mut Socket, request: Request) -> Result<Response> {
+    socket
+        .send(request)
+        .map_err(|_| Error::NiriCommunication)?
+        .map_err(Error::Niri)
+}
+
 fn move_window_to_workspace(window_id: u64, workspace_id: u64) -> Result<()> {
-    Socket::connect()?
-        .send(Request::Action(Action::MoveWindowToWorkspace {
+    send(
+        &mut Socket::connect()?,
+        Request::Action(Action::MoveWindowToWorkspace {
             window_id: Some(window_id),
             reference: WorkspaceReferenceArg::Id(workspace_id),
             focus: false,
-        }))
-        .map_err(|_| Error::NiriCommunication)?
-        .map_err(Error::Niri)?;
-
-    Ok(())
+        }),
+    )
+    .map(drop)
 }
 
 fn move_window_to_workspace_name(
@@ -700,38 +696,34 @@ fn move_window_to_workspace_name(
     window_id: u64,
     workspace_name: &str,
 ) -> Result<()> {
-    socket
-        .send(Request::Action(Action::MoveWindowToWorkspace {
+    send(
+        socket,
+        Request::Action(Action::MoveWindowToWorkspace {
             window_id: Some(window_id),
             reference: WorkspaceReferenceArg::Name(workspace_name.to_string()),
             focus: false,
-        }))
-        .map_err(|_| Error::NiriCommunication)?
-        .map_err(Error::Niri)?;
-
-    Ok(())
+        }),
+    )
+    .map(drop)
 }
 
 fn name_last_workspace(socket: &mut Socket, output: &str) -> Result<()> {
-    match socket
-        .send(Request::Workspaces)
-        .map_err(|_| Error::NiriCommunication)?
-        .map_err(Error::Niri)?
-    {
+    match send(socket, Request::Workspaces)? {
         Response::Workspaces(workspaces) => {
             let id = NiriState {
                 workspaces,
                 windows: vec![],
             }
             .get_last_workspace_id(output)?;
-            socket
-                .send(Request::Action(Action::SetWorkspaceName {
+
+            send(
+                socket,
+                Request::Action(Action::SetWorkspaceName {
                     name: TEMP_WORK_NAME.to_string(),
                     workspace: Some(WorkspaceReferenceArg::Id(id)),
-                }))
-                .map_err(|_| Error::NiriCommunication)?
-                .map_err(Error::Niri)?;
-            Ok(())
+                }),
+            )
+            .map(drop)
         }
         _ => Err(Error::NiriCommunication),
     }
@@ -747,15 +739,15 @@ fn move_window_between_workspaces(
     let mut socket = Socket::connect()?;
     name_last_workspace(&mut socket, workspace_output)?;
 
-    socket
-        .send(Request::Action(Action::MoveWorkspaceToIndex {
+    send(
+        &mut socket,
+        Request::Action(Action::MoveWorkspaceToIndex {
             index: desination_idx,
             reference: Some(WorkspaceReferenceArg::Name(
                 TEMP_WORK_NAME.to_string(),
             )),
-        }))
-        .map_err(|_| Error::NiriCommunication)?
-        .map_err(Error::Niri)?;
+        }),
+    )?;
 
     move_window_to_workspace_name(&mut socket, window_id, TEMP_WORK_NAME)?;
     unset_temp_workspace_name(&mut socket)?;
@@ -764,36 +756,33 @@ fn move_window_between_workspaces(
 }
 
 fn unset_temp_workspace_name(socket: &mut Socket) -> Result<()> {
-    socket
-        .send(Request::Action(Action::UnsetWorkspaceName {
+    send(
+        socket,
+        Request::Action(Action::UnsetWorkspaceName {
             reference: Some(WorkspaceReferenceArg::Name(
                 TEMP_WORK_NAME.to_string(),
             )),
-        }))
-        .map_err(|_| Error::NiriCommunication)?
-        .map_err(Error::Niri)?;
-
-    Ok(())
+        }),
+    )
+    .map(drop)
 }
 
 fn focus_window(window_id: u64) -> Result<()> {
-    Socket::connect()?
-        .send(Request::Action(Action::FocusWindow { id: window_id }))
-        .map_err(|_| Error::NiriCommunication)?
-        .map_err(Error::Niri)?;
-
-    Ok(())
+    send(
+        &mut Socket::connect()?,
+        Request::Action(Action::FocusWindow { id: window_id }),
+    )
+    .map(drop)
 }
 
 fn focus_workspace(workspace_id: u64) -> Result<()> {
-    Socket::connect()?
-        .send(Request::Action(Action::FocusWorkspace {
+    send(
+        &mut Socket::connect()?,
+        Request::Action(Action::FocusWorkspace {
             reference: WorkspaceReferenceArg::Id(workspace_id),
-        }))
-        .map_err(|_| Error::NiriCommunication)?
-        .map_err(Error::Niri)?;
-
-    Ok(())
+        }),
+    )
+    .map(drop)
 }
 
 fn sigterm(pid: i32) -> std::io::Result<()> {
@@ -898,6 +887,7 @@ pub enum Error {
     Io(std::io::Error),
     Niri(String),
     NiriCommunication,
+    NiriIpcUnexpectedResponse,
     WorkspaceHasNoOutput,
 }
 
@@ -924,6 +914,9 @@ impl std::fmt::Display for Error {
             }
             Self::NiriCommunication => {
                 write!(f, "Communiation with niri error")
+            }
+            Self::NiriIpcUnexpectedResponse => {
+                write!(f, "Unexpected reponse from niri error")
             }
             Self::WorkspaceHasNoOutput => {
                 write!(f, "A niri workspace has no output error")
