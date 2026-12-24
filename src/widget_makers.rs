@@ -3,12 +3,10 @@ use crate::niri_util::{
     move_window_between_workspaces, move_window_to_workspace,
     spawn_app_launcher,
 };
-use glib::clone;
 use gtk::gdk::{self, ContentProvider, DragAction, prelude::*};
 use gtk::{
     Align, Box, Button, DragSource, DropTarget, GestureClick, IconLookupFlags,
-    IconTheme, Image, Label, Orientation, Popover, TextDirection, glib,
-    prelude::*,
+    IconTheme, Image, Label, Orientation, Popover, TextDirection, prelude::*,
 };
 use niri_ipc::{Window, Workspace};
 
@@ -42,9 +40,9 @@ pub fn make_workspace_content_box(active: bool, workspace_id: u64) -> Box {
         .height_request(WORKSPACE_HEIGHT)
         .build();
     let gesture = GestureClick::new();
-    gesture.connect_released(clone!(move |_, _, _, _| {
+    gesture.connect_released(move |_, _, _, _| {
         let _ = focus_workspace(workspace_id);
-    }));
+    });
     content_box.add_controller(gesture);
     let row_drop_target = DropTarget::new(u64::static_type(), DragAction::MOVE);
     row_drop_target.connect_drop(move |_, value, _, _| {
@@ -82,16 +80,12 @@ pub fn make_middle_row_content_box(height: i32, idx: u8, output: &str) -> Box {
         .build();
     let middle_row_drop_target =
         DropTarget::new(u64::static_type(), DragAction::MOVE);
-    middle_row_drop_target.connect_drop(clone!(
-        #[strong]
-        output,
-        move |_, value, _, _| {
-            value.get::<u64>().is_ok_and(|wid| {
-                let _ = move_window_between_workspaces(wid, idx, &output);
-                true
-            })
-        },
-    ));
+    middle_row_drop_target.connect_drop(move |_, value, _, _| {
+        value.get::<u64>().is_ok_and(|wid| {
+            let _ = move_window_between_workspaces(wid, idx, &output);
+            true
+        })
+    });
     middle_row_drop_target.connect_enter(
         #[allow(clippy::unwrap_used)]
         move |dt, _, _| {
@@ -120,7 +114,6 @@ pub fn make_app_icon_button(
 ) -> Button {
     let workspace_id = workspace.id;
     let window_id = window.id;
-    let window_id_copy = window_id;
     let tooltip = make_tooltip(
         workspace.idx,
         workspace.name.as_deref(),
@@ -143,13 +136,9 @@ pub fn make_app_icon_button(
         )
         .build();
 
-    button.connect_clicked(clone!(
-        #[strong]
-        window_id,
-        move |_| {
-            let _ = focus_window(window_id);
-        }
-    ));
+    button.connect_clicked(move |_| {
+        let _ = focus_window(window_id);
+    });
 
     // Drag app icons
     let drag_source = DragSource::builder()
@@ -183,14 +172,10 @@ pub fn make_app_icon_button(
 
     // Quit button popover
     let quit_button = make_quit_button();
-    quit_button.connect_clicked(clone!(
-        #[strong]
-        window_id_copy,
-        move |_| {
-            #[allow(clippy::unwrap_used)]
-            let _ = close_window(window_id_copy);
-        }
-    ));
+    quit_button.connect_clicked(move |_| {
+        #[allow(clippy::unwrap_used)]
+        let _ = close_window(window_id);
+    });
     let popover = Popover::builder()
         .css_classes(["app-popover-menu"])
         .has_arrow(false)
@@ -200,9 +185,9 @@ pub fn make_app_icon_button(
     popovers.push(popover.clone());
     let popover_gesture = GestureClick::new();
     popover_gesture.set_button(gdk::BUTTON_SECONDARY);
-    popover_gesture.connect_released(clone!(move |_, _, _, _| {
+    popover_gesture.connect_released(move |_, _, _, _| {
         popover.popup();
-    }));
+    });
 
     button.add_controller(popover_gesture);
 
