@@ -123,6 +123,7 @@ fn build_ui(app: &Application, args: &cli::Args) -> Result<()> {
                 }
 
                 unparent_popovers(&popovers);
+                popovers.clear();
                 clear_workspaces_list(&workspaces_lists);
 
                 // Create a home button for each list
