@@ -3,7 +3,7 @@ use clap::Parser;
 const D_WORKSPACE_GAP: i32 = 25;
 const D_APP_LAUNCHER_BUTTON_COLOR: &str = "bbbbdd";
 const D_HOME_BUTTON_COLOR: &str = D_APP_LAUNCHER_BUTTON_COLOR;
-const D_PRIMARY_BG_COLOR: &str = "181815";
+const D_PRIMARY_BG_COLOR: &str = "181825";
 
 #[derive(Parser, Debug, Clone)]
 #[command(version, about, long_about = None)]
